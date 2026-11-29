@@ -20,6 +20,6 @@ class TestTaskListIdentity(unittest.TestCase):
 	def test_build_metadata_matches_tasklist(self):
 		build_vars = (ROOT / "buildVars.py").read_text(encoding="utf-8")
 		self.assertIn('addon_name="TaskList"', build_vars)
-		self.assertIn('addon_version="1.1.0"', build_vars)
+		self.assertIn('addon_version="1.1.1"', build_vars)
 		self.assertIn("addon/globalPlugins/TaskList/*.py", build_vars)
 		self.assertNotIn("addon/globalPlugins/ClipBoardEditor", build_vars)

@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v1.1.1 - 2026-11-29
+
+- Unifica a cópia, colagem, importação e exportação no formato Markdown.
+- Adiciona colagem de tarefas pela área de transferência com `Ctrl+V`.
+- Preserva prioridades, notas e status de conclusão ao importar ou exportar tarefas.
+- Permite importar e exportar listas em arquivos `.md` e `.txt`, incluindo múltiplas listas.
+
 ## v1.1.0 - 2026-11-29
 
 - Substitui os atalhos globais por combinações baseadas na tecla J.
