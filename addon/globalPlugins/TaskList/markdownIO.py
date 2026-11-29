@@ -17,7 +17,13 @@ _PRIORITY_PATTERN = re.compile(r"\s+\[(baixa|m[eé]dia|alta)\]\s*$", re.IGNORECA
 
 
 def makeTask(
-	text, priority=0, notes="", created_at=None, completed_at=None, origin_list=None, completed=False
+	text,
+	priority=0,
+	notes="",
+	created_at=None,
+	completed_at=None,
+	origin_list=None,
+	completed=False,
 ):
 	if created_at is None:
 		created_at = datetime.now().strftime("%d/%m/%Y %H:%M")

@@ -42,7 +42,7 @@ class TestTaskListMarkdownIO(unittest.TestCase):
 	def test_parser_reads_headers_status_priority_and_multiple_note_lines(self):
 		parsed = markdownIO.parseMarkdown(
 			"# principal\n\n- [ ] Tarefa [mÉDIA]\n> primeira nota\n> segunda nota\n"
-			"- [X] Concluída [Baixa]\n\n# Concluidas\n- [x] Outra"
+			"- [X] Concluída [Baixa]\n\n# Concluidas\n- [x] Outra",
 		)
 
 		self.assertEqual([item["name"] for item in parsed], ["principal", "Concluidas"])
