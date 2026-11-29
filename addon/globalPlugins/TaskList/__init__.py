@@ -1,6 +1,7 @@
 import os
 import shutil
 import json
+import unicodedata
 from datetime import datetime
 import wx
 import globalPluginHandler
@@ -12,6 +13,14 @@ import gui
 import ui
 import logHandler
 import tones
+from .markdownIO import (
+	PRIORITY_SUFFIXES,
+	formatAllListsToMarkdown,
+	formatListToMarkdown,
+	formatTaskToMarkdown,
+	makeTask,
+	parseMarkdown,
+)
 
 # ============================================================
 # CONSTANTES E CONFIGURAÇÕES
@@ -20,13 +29,6 @@ import tones
 DATA_FILE_NAME = "taskListData.json"
 BACKUP_FILE_NAME = "taskListData.json.bak"
 
-PRIORITY_SUFFIXES = {
-	0: "",
-	1: " [Baixa]",
-	2: " [Média]",
-	3: " [Alta]",
-}
-
 # ============================================================
 # PERSISTÊNCIA, BACKUP E MODELAGEM DE DADOS
 # ============================================================
@@ -34,19 +36,6 @@ PRIORITY_SUFFIXES = {
 
 def getDataFilePath(fileName=DATA_FILE_NAME):
 	return os.path.join(globalVars.appArgs.configPath, fileName)
-
-
-def makeTask(text, priority=0, notes="", created_at=None, completed_at=None, origin_list=None):
-	if created_at is None:
-		created_at = datetime.now().strftime("%d/%m/%Y %H:%M")
-	return {
-		"text": text,
-		"priority": priority,  # 0: Normal, 1: Baixa, 2: Média, 3: Alta
-		"notes": notes,
-		"created_at": created_at,
-		"completed_at": completed_at,
-		"origin_list": origin_list,
-	}
 
 
 def normalizeTask(item):
@@ -60,6 +49,7 @@ def normalizeTask(item):
 			"created_at": item.get("created_at", datetime.now().strftime("%d/%m/%Y %H:%M")),
 			"completed_at": item.get("completed_at", None),
 			"origin_list": item.get("origin_list", None),
+			"completed": item.get("completed", False),
 		}
 	return makeTask(str(item))
 
@@ -257,6 +247,7 @@ class HelpDialog(wx.Dialog):
 			"• Ctrl + Z: Desfazer última exclusão\n"
 			"• Ctrl + C: Copiar tarefa e notas para a área de transferência\n"
 			"• Ctrl + Shift + C: Copiar toda a lista atual formatada em Markdown\n"
+			"• Ctrl + V: Colar tarefa(s) da área de transferência na lista atual\n"
 			"• Ctrl + Setas Cima / Baixo: Reordenar tarefa verticalmente\n"
 			"• Ctrl + Setas Esquerda / Direita: Mover tarefa entre as listas\n"
 			"• Ctrl + F: Localizar tarefa na lista atual\n\n"
@@ -267,8 +258,8 @@ class HelpDialog(wx.Dialog):
 			"• F2: Renomear a lista atual\n"
 			"• Ctrl + Shift + Delete: Limpar tarefas ou excluir lista\n"
 			"• Ctrl + Alt + Setas Esquerda / Direita: Mover a posição da lista/aba\n"
-			"• Ctrl + E: Exportar tarefas para arquivo (.txt / .md)\n"
-			"• Ctrl + I: Importar tarefas de um arquivo (.txt)\n\n"
+			"• Ctrl + E: Exportar tarefas para arquivo Markdown (.md) ou texto (.txt)\n"
+			"• Ctrl + I: Importar tarefas de arquivo Markdown (.md) ou texto (.txt)\n\n"
 			"ATALHOS GLOBAIS (FORA DA JANELA):\n"
 			"• NVDA + J: Ouvir tarefas mais recentes da Principal\n"
 			"• NVDA + Shift + J: Abrir o TaskList\n"
@@ -575,6 +566,12 @@ class TaskListDialog(wx.Dialog):
 					self.copyCurrentTask(curIdx, sel)
 				return
 
+			# Ctrl + V: Colar tarefa(s)
+			if modifiers == wx.MOD_CONTROL and keyCode in (ord("V"), ord("v")):
+				event.StopPropagation()
+				self.pasteTasks()
+				return
+
 			# Ctrl + F: Buscar tarefa
 			if modifiers == wx.MOD_CONTROL and keyCode in (ord("F"), ord("f")):
 				event.StopPropagation()
@@ -673,11 +670,13 @@ class TaskListDialog(wx.Dialog):
 		if curName == "Concluídas":
 			targetName = task.get("origin_list") or "Principal"
 			task["completed_at"] = None
+			task["completed"] = False
 			actionSound = "reopen"
 		else:
 			task["origin_list"] = curName
 			targetName = "Concluídas"
 			task["completed_at"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+			task["completed"] = True
 			actionSound = "complete"
 
 		targetIdx = next((i for i, item in enumerate(self.data["lists"]) if item["name"] == targetName), None)
@@ -740,32 +739,15 @@ class TaskListDialog(wx.Dialog):
 
 	def copyCurrentTask(self, curIdx, index):
 		task = self.getCurrentTasks()[index]
-		text = task["text"]
-		if task.get("priority", 0) > 0:
-			text += PRIORITY_SUFFIXES.get(task["priority"], "")
-		if task.get("notes"):
-			text += f"\nNotas:\n{task['notes']}"
+		isCompleted = self._listNameKey(self.data["lists"][curIdx]["name"]) == "concluidas"
+		text = formatTaskToMarkdown(task, isCompleted=isCompleted)
 		api.copyToClip(text)
 		ui.message("Tarefa copiada para a área de transferência.")
 
 	def copyEntireList(self):
 		curIdx = self.getCurrentListIndex()
 		listName = self.data["lists"][curIdx]["name"]
-		tasks = self.getCurrentTasks()
-		if not tasks:
-			ui.message("Lista vazia.")
-			return
-
-		isDone = listName == "Concluídas"
-		lines = [f"# {listName}\n"]
-		for idx, t in enumerate(tasks, 1):
-			box = "[x]" if isDone else "[ ]"
-			line = f"{idx}. {box} {formatTaskDisplay(t)}"
-			if t.get("notes"):
-				line += f"\n   * Notas: {t['notes']}"
-			lines.append(line)
-
-		api.copyToClip("\n".join(lines))
+		api.copyToClip(formatListToMarkdown(self.data["lists"][curIdx]))
 		ui.message(f"Todas as tarefas de {listName} copiadas.")
 
 	def searchTask(self):
@@ -913,25 +895,87 @@ class TaskListDialog(wx.Dialog):
 	# IMPORTAÇÃO E EXPORTAÇÃO
 	# --------------------------------------------------------
 
+	def _listNameKey(self, name):
+		return "".join(
+			char
+			for char in unicodedata.normalize("NFD", name).casefold()
+			if unicodedata.category(char) != "Mn"
+		)
+
+	def _getOrCreateListIndex(self, name):
+		nameKey = self._listNameKey(name)
+		for index, listObj in enumerate(self.data["lists"]):
+			if self._listNameKey(listObj["name"]) == nameKey:
+				return index
+
+		if nameKey == "principal":
+			name = "Principal"
+		elif nameKey == "concluidas":
+			name = "Concluídas"
+		self.data["lists"].append({"name": name, "tasks": []})
+		return len(self.data["lists"]) - 1
+
+	def _addParsedTasks(self, parsed, defaultListIndex):
+		addedTasks = []
+		changedLists = set()
+		hasHeaders = bool(parsed and isinstance(parsed[0], dict) and "tasks" in parsed[0])
+
+		if hasHeaders:
+			for parsedList in parsed:
+				sourceIndex = self._getOrCreateListIndex(parsedList["name"])
+				sourceName = self.data["lists"][sourceIndex]["name"]
+				for task in parsedList["tasks"]:
+					targetIndex = sourceIndex
+					if task.get("completed") and self._listNameKey(sourceName) != "concluidas":
+						task["origin_list"] = task.get("origin_list") or sourceName
+						targetIndex = self._getOrCreateListIndex("Concluídas")
+					self.data["lists"][targetIndex]["tasks"].append(task)
+					changedLists.add(targetIndex)
+					addedTasks.append((targetIndex, task))
+		else:
+			for task in parsed:
+				self.data["lists"][defaultListIndex]["tasks"].append(task)
+				changedLists.add(defaultListIndex)
+				addedTasks.append((defaultListIndex, task))
+
+		for listIndex in changedLists:
+			sortTasksByPriority(self.data["lists"][listIndex]["tasks"])
+		return addedTasks
+
+	def pasteTasks(self):
+		parsed = parseMarkdown(api.getClipData())
+		curIdx = self.getCurrentListIndex()
+		addedTasks = self._addParsedTasks(parsed, curIdx)
+		if not addedTasks:
+			ui.message("Nenhuma tarefa encontrada na área de transferência.")
+			return
+
+		targetIdx, selectedTask = addedTasks[0]
+		self.rebuildAllPages(selectIndex=targetIdx)
+		taskIndex = next(
+			index for index, task in enumerate(self.data["lists"][targetIdx]["tasks"]) if task is selectedTask
+		)
+		self.setListSelection(targetIdx, taskIndex)
+		self.listControls[targetIdx].SetFocus()
+
+		playAudioFeedback("move", self.settings.get("soundEnabled", True))
+		if len(addedTasks) == 1:
+			ui.message(f"Tarefa colada: {selectedTask['text']}")
+		else:
+			ui.message(f"{len(addedTasks)} tarefas coladas.")
+
 	def exportTasks(self):
 		fileDlg = wx.FileDialog(
 			self,
 			message="Exportar tarefas",
-			wildcard="Arquivo de Texto (*.txt)|*.txt|Markdown (*.md)|*.md",
+			wildcard="Markdown (*.md)|*.md|Arquivo de Texto (*.txt)|*.txt",
 			style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT,
 		)
 		if fileDlg.ShowModal() == wx.ID_OK:
 			filePath = fileDlg.GetPath()
 			try:
 				with open(filePath, "w", encoding="utf-8") as f:
-					for taskList in self.data["lists"]:
-						f.write(f"=== {taskList['name']} ===\n")
-						for t in taskList.get("tasks", []):
-							line = f"- {formatTaskDisplay(t)}"
-							f.write(line + "\n")
-							if t.get("notes"):
-								f.write(f"  Notas: {t['notes']}\n")
-						f.write("\n")
+					f.write(formatAllListsToMarkdown(self.data["lists"]))
 				ui.message("Tarefas exportadas com sucesso!")
 			except Exception:
 				logHandler.log.error("Erro ao exportar tarefas", exc_info=True)
@@ -942,27 +986,18 @@ class TaskListDialog(wx.Dialog):
 		fileDlg = wx.FileDialog(
 			self,
 			message="Importar tarefas para a lista atual",
-			wildcard="Arquivo de Texto (*.txt)|*.txt",
+			wildcard="Markdown (*.md)|*.md|Arquivo de Texto (*.txt)|*.txt",
 			style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
 		)
 		if fileDlg.ShowModal() == wx.ID_OK:
 			filePath = fileDlg.GetPath()
 			try:
 				with open(filePath, "r", encoding="utf-8") as f:
-					lines = [line.strip() for line in f.readlines() if line.strip()]
-
+					parsed = parseMarkdown(f.read())
 				curIdx = self.getCurrentListIndex()
-				tasks = self.getCurrentTasks()
-
-				for line in lines:
-					cleanText = line.lstrip("-*0123456789. ")
-					if cleanText:
-						tasks.append(makeTask(cleanText))
-
-				sortTasksByPriority(tasks)
-				self.listControls[curIdx].Set([formatTaskDisplay(t) for t in tasks])
-
-				ui.message(f"{len(lines)} tarefas importadas para {self.data['lists'][curIdx]['name']}!")
+				addedTasks = self._addParsedTasks(parsed, curIdx)
+				self.rebuildAllPages(selectIndex=curIdx)
+				ui.message(f"{len(addedTasks)} tarefas importadas.")
 			except Exception:
 				logHandler.log.error("Erro ao importar tarefas", exc_info=True)
 				ui.message("Erro ao importar arquivo.")
