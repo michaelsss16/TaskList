@@ -86,7 +86,6 @@ def getDefaultData():
 		"lists": [
 			{"name": "Principal", "tasks": []},
 			{"name": "Acompanhamento", "tasks": []},
-			{"name": "Tarefas pessoais", "tasks": []},
 			{"name": "Concluídas", "tasks": []},
 		],
 	}
@@ -111,7 +110,6 @@ def loadData():
 					"name": "Acompanhamento",
 					"tasks": [normalizeTask(t) for t in raw.get("acompanhamento", [])],
 				},
-				{"name": "Tarefas pessoais", "tasks": []},
 				{"name": "Concluídas", "tasks": [normalizeTask(t) for t in raw.get("completas", [])]},
 			]
 			return data
