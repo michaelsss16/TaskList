@@ -715,7 +715,8 @@ class TaskListDialog(wx.Dialog):
 
 		targetListName, targetIndex, task = self.undoStack.pop()
 		targetIdx = next(
-			(i for i, item in enumerate(self.data["lists"]) if item["name"] == targetListName), None
+			(i for i, item in enumerate(self.data["lists"]) if item["name"] == targetListName),
+			None,
 		)
 		if targetIdx is None:
 			targetIdx = self.getCurrentListIndex()
@@ -769,7 +770,10 @@ class TaskListDialog(wx.Dialog):
 
 	def searchTask(self):
 		entryDlg = wx.TextEntryDialog(
-			self, "Digite o termo para buscar:", "Buscar Tarefa", value=self.lastSearchTerm
+			self,
+			"Digite o termo para buscar:",
+			"Buscar Tarefa",
+			value=self.lastSearchTerm,
 		)
 		if entryDlg.ShowModal() == wx.ID_OK:
 			term = entryDlg.GetValue().strip().lower()
@@ -1050,7 +1054,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 								if taskList["name"] == "Principal"
 							)
 							self.activeDialog.listControls[pIdx].Set(
-								[formatTaskDisplay(t) for t in pList["tasks"]]
+								[formatTaskDisplay(t) for t in pList["tasks"]],
 							)
 						saveData(self.activeDialog.data)
 					else:

@@ -22,5 +22,8 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Generate add-on manifest
+        run: uv run scons addon/manifest.ini
+
       - name: Run test suite via unittest
         run: uv run python -m unittest discover -s tests -v

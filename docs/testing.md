@@ -7,6 +7,7 @@ This template provides a built-in testing structure powered by Python's standard
 To run the entire test suite (both unit and E2E tests) locally using `uv`:
 
 ```bash
+uv run scons addon/manifest.ini
 uv run python -m unittest discover -s tests -v
 ```
 
