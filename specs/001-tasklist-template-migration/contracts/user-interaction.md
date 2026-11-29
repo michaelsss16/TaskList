@@ -8,9 +8,10 @@ comportamento existente.
 
 | Gesto padrão | Resultado |
 |---|---|
-| `NVDA+ç` | Abre ou eleva a janela principal do TaskList. |
-| `NVDA+Shift+ç` | Anuncia as tarefas recentes da lista Principal, na ordem de prioridade e até o limite configurado. |
-| `NVDA+Alt+ç` | Solicita uma nova tarefa para Principal e salva a alteração. |
+| `NVDA+J` | Anuncia as tarefas recentes da lista Principal, na ordem de prioridade e até o limite configurado. |
+| `NVDA+Shift+J` | Abre ou eleva a janela principal do TaskList. |
+| `NVDA+Alt+J` | Solicita uma nova tarefa para Principal e salva a alteração. |
+| `NVDA+Alt+Shift+J` | Cria uma tarefa a partir do texto selecionado na tela. |
 
 O NVDA permite ao usuário reconfigurar os gestos na categoria `TaskList`.
 

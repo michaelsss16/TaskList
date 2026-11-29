@@ -5,7 +5,7 @@ Os dados são preservados no perfil do NVDA e não são enviados pela internet.
 
 ## Instalação
 
-1. Baixe o arquivo `TaskList-1.0.0.nvda-addon` da seção Releases ou gere o pacote com `uv run scons`.
+1. Baixe o arquivo `TaskList-1.1.0.nvda-addon` da seção Releases ou gere o pacote com `uv run scons`.
 2. Abra o arquivo no NVDA e confirme a instalação no Gestor de Complementos.
 3. Reinicie o NVDA, se solicitado.
 
@@ -25,9 +25,10 @@ As listas Principal e Concluídas são protegidas contra renomeação e exclusã
 
 | Gesto | Ação |
 |---|---|
-| NVDA+ç | Abre ou eleva a janela do TaskList |
-| NVDA+Shift+ç | Anuncia até três tarefas recentes da lista Principal |
-| NVDA+Alt+ç | Solicita uma nova tarefa para a lista Principal |
+| NVDA+J | Anuncia até três tarefas recentes da lista Principal |
+| NVDA+Shift+J | Abre ou eleva a janela do TaskList |
+| NVDA+Alt+J | Solicita uma nova tarefa para a lista Principal |
+| NVDA+Alt+Shift+J | Cria uma tarefa a partir do texto selecionado |
 
 Os gestos podem ser reconfigurados em NVDA > Preferências > Definir comandos, na categoria TaskList.
 
@@ -79,7 +80,7 @@ uv run prek run --all-files
 
 ## Compatibilidade
 
-- Versão: 1.0.0
+- Versão: 1.1.0
 - NVDA mínimo: 2026.3
 - NVDA testado: 2026.3
 - Plataforma: Windows

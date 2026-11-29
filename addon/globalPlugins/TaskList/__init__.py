@@ -5,6 +5,7 @@ from datetime import datetime
 import wx
 import globalPluginHandler
 from scriptHandler import script
+import textInfos
 import globalVars
 import api
 import gui
@@ -269,9 +270,10 @@ class HelpDialog(wx.Dialog):
 			"• Ctrl + E: Exportar tarefas para arquivo (.txt / .md)\n"
 			"• Ctrl + I: Importar tarefas de um arquivo (.txt)\n\n"
 			"ATALHOS GLOBAIS (FORA DA JANELA):\n"
-			"• NVDA + ç: Abrir o TaskList\n"
-			"• NVDA + Shift + ç: Ouvir tarefas mais recentes da Principal\n"
-			"• NVDA + Alt + ç: Adição rápida de tarefa na Principal"
+			"• NVDA + J: Ouvir tarefas mais recentes da Principal\n"
+			"• NVDA + Shift + J: Abrir o TaskList\n"
+			"• NVDA + Alt + J: Adição rápida de tarefa na Principal\n"
+			"• NVDA + Alt + Shift + J: Criar tarefa a partir do texto selecionado"
 		)
 
 		textCtrl = wx.TextCtrl(self, value=helpInfo, style=wx.TE_MULTILINE | wx.TE_READONLY)
@@ -990,14 +992,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@script(
 		description="Abre a janela principal do gerenciador de tarefas",
-		gesture="kb:NVDA+ç",
+		gesture="kb:NVDA+shift+j",
 	)
 	def script_openTaskList(self, gesture):
 		wx.CallAfter(self.openDialog)
 
 	@script(
 		description="Lê em voz alta as tarefas mais recentes da lista principal",
-		gesture="kb:NVDA+shift+ç",
+		gesture="kb:NVDA+j",
 	)
 	def script_readRecentTasks(self, gesture):
 		# Se a janela estiver aberta, usa os dados em memória; senão, carrega do disco
@@ -1023,55 +1025,76 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@script(
 		description="Adiciona rapidamente uma nova tarefa à lista principal",
-		gesture="kb:NVDA+alt+ç",
+		gesture="kb:NVDA+alt+j",
 	)
 	def script_quickAddTask(self, gesture):
-		def _prompt():
-			parent = self.activeDialog if self.activeDialog is not None else gui.mainFrame
-			dlg = wx.TextEntryDialog(parent, "Digite a tarefa para a lista Principal:", "Tarefa Rápida")
-			if dlg.ShowModal() == wx.ID_OK:
-				text = dlg.GetValue().strip()
-				if text:
-					newTask = makeTask(text)
-					if self.activeDialog is not None:
-						# Sincroniza diretamente na janela ativa
-						pList = next(
-							(
-								taskList
-								for taskList in self.activeDialog.data["lists"]
-								if taskList["name"] == "Principal"
-							),
-							None,
-						)
-						if pList is not None:
-							pList["tasks"].append(newTask)
-							sortTasksByPriority(pList["tasks"])
-							pIdx = next(
-								i
-								for i, taskList in enumerate(self.activeDialog.data["lists"])
-								if taskList["name"] == "Principal"
-							)
-							self.activeDialog.listControls[pIdx].Set(
-								[formatTaskDisplay(t) for t in pList["tasks"]],
-							)
-						saveData(self.activeDialog.data)
-					else:
-						# Salva direto no arquivo
-						data = loadData()
-						pList = next(
-							(taskList for taskList in data["lists"] if taskList["name"] == "Principal"),
-							None,
-						)
-						if pList is not None:
-							pList["tasks"].append(newTask)
-							sortTasksByPriority(pList["tasks"])
-							saveData(data)
+		wx.CallAfter(self._openQuickAddDialog)
 
-					playAudioFeedback("move", True)
-					ui.message(f"Adicionada na Principal: {text}")
+	@script(
+		description="Cria uma tarefa a partir do texto selecionado na tela",
+		gesture="kb:NVDA+alt+shift+j",
+	)
+	def script_contextualAddTask(self, gesture):
+		focusObject = api.getFocusObject()
+		treeInterceptor = getattr(focusObject, "treeInterceptor", None)
+		selectedText = ""
+
+		for textInfoObject in (focusObject, treeInterceptor):
+			if textInfoObject is None:
+				continue
+			try:
+				textInfo = textInfoObject.makeTextInfo(textInfos.POSITION_SELECTION)
+				selectedText = " ".join(textInfo.text.split())
+			except (AttributeError, NotImplementedError, RuntimeError, ValueError):
+				continue
+			if selectedText:
+				break
+
+		if not selectedText:
+			ui.message("Nenhum texto selecionado.")
+			return
+
+		wx.CallAfter(self._openQuickAddDialog, selectedText)
+
+	def _openQuickAddDialog(self, initialText=""):
+		parent = self.activeDialog if self.activeDialog is not None else gui.mainFrame
+		dlg = wx.TextEntryDialog(
+			parent,
+			"Digite a tarefa para a lista Principal:",
+			"Tarefa Rápida",
+			value=initialText,
+		)
+		try:
+			if dlg.ShowModal() != wx.ID_OK:
+				return
+
+			text = dlg.GetValue().strip()
+			if not text:
+				return
+
+			activeDialog = self.activeDialog
+			data = activeDialog.data if activeDialog is not None else loadData()
+			pIdx = next(
+				(i for i, taskList in enumerate(data["lists"]) if taskList["name"] == "Principal"),
+				None,
+			)
+			if pIdx is None:
+				logHandler.log.error("Lista Principal não encontrada ao adicionar tarefa.")
+				ui.message("Erro ao adicionar tarefa: lista Principal não encontrada.")
+				return
+
+			pList = data["lists"][pIdx]
+			pList["tasks"].append(makeTask(text))
+			sortTasksByPriority(pList["tasks"])
+			if activeDialog is not None:
+				activeDialog.listControls[pIdx].Set([formatTaskDisplay(t) for t in pList["tasks"]])
+			saveData(data)
+
+			soundEnabled = data.get("settings", {}).get("soundEnabled", True)
+			playAudioFeedback("move", soundEnabled)
+			ui.message(f"Adicionada na Principal: {text}")
+		finally:
 			dlg.Destroy()
-
-		wx.CallAfter(_prompt)
 
 	# --------------------------------------------------------
 	# ABERTURA DA JANELA

@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## v1.1.0 - 2026-11-29
+
+- Substitui os atalhos globais por combinações baseadas na tecla J.
+- Adiciona criação rápida de tarefas a partir do texto selecionado.
+- Atualiza a ajuda e a documentação dos gestos globais.
+
 ## v1.0.0 - 2026-11-29
 
 - Publica a versão estável do complemento TaskList para gerenciamento de tarefas no NVDA.
