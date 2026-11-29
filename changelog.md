@@ -1,5 +1,10 @@
-# TaskList 1.0.0
+# Histórico de versões
 
-* Migra a identidade do complemento para TaskList.
-* Preserva listas, tarefas, preferências e formatos legados de dados existentes.
-* Alinha nome do plugin, manifesto, documentação e comandos públicos.
+## v1.0.0 - 2026-11-29
+
+- Publica a versão estável do complemento TaskList para gerenciamento de tarefas no NVDA.
+- Permite criar, editar e excluir tarefas e notas, definir prioridades e concluir ou reabrir atividades.
+- Organiza tarefas em listas, com movimentação por posição, busca, atalhos de teclado e comandos globais.
+- Adiciona exportação para texto ou Markdown, importação de arquivos `.txt` e cópia de tarefas ou listas.
+- Preserva os dados localmente em `taskListData.json`, mantém backup automático e suporta formatos legados.
+- Migra a identidade pública, o manifesto, a documentação e os comandos do complemento para TaskList.
