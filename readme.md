@@ -5,7 +5,7 @@ Os dados são preservados no perfil do NVDA e não são enviados pela internet.
 
 ## Instalação
 
-1. Baixe o arquivo `TaskList-1.1.1.nvda-addon` da seção Releases ou gere o pacote com `uv run scons`.
+1. Baixe o arquivo `TaskList-1.1.2.nvda-addon` da seção Releases ou gere o pacote com `uv run scons`.
 2. Abra o arquivo no NVDA e confirme a instalação no Gestor de Complementos.
 3. Reinicie o NVDA, se solicitado.
 
@@ -80,7 +80,7 @@ uv run prek run --all-files
 
 ## Compatibilidade
 
-- Versão: 1.1.1
+- Versão: 1.1.2
 - NVDA mínimo: 2026.3
 - NVDA testado: 2026.3
 - Plataforma: Windows

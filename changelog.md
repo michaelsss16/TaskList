@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v1.1.2 - 2026-12-01
+
+- Adiciona salvamento automático com debounce para reduzir a perda de alterações recentes.
+- Melhora o foco e a elevação dos diálogos, incluindo a seleção da tarefa após movimentação entre listas.
+- Repete o anúncio de tarefas nos limites da lista e diferencia os earcons conforme a prioridade.
+- Aprimora a criação rápida e o anúncio das tarefas recentes.
+
 ## v1.1.1 - 2026-11-29
 
 - Unifica a cópia, colagem, importação e exportação no formato Markdown.
