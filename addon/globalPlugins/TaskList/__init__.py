@@ -426,6 +426,11 @@ class TaskListDialog(wx.Dialog):
 	# --------------------------------------------------------
 
 	def onCharHook(self, event):
+		focusedWindow = wx.Window.FindFocus()
+		if focusedWindow and focusedWindow.GetTopLevelParent() is not self:
+			event.StopPropagation()
+			return
+
 		keyCode = event.GetKeyCode()
 		modifiers = event.GetModifiers()
 		curLb = self.getCurrentListBox()
@@ -599,47 +604,54 @@ class TaskListDialog(wx.Dialog):
 	# --------------------------------------------------------
 
 	def addTask(self, curIdx, currentIndex):
+		lb = self.listControls[curIdx]
 		entryDlg = wx.TextEntryDialog(self, "Digite a nova tarefa:", "Nova Tarefa")
 		if entryDlg.ShowModal() == wx.ID_OK:
 			text = entryDlg.GetValue().strip()
 			if text:
 				tasks = self.getCurrentTasks()
 				newTask = makeTask(text)
-				tasks.append(newTask)
+				insertPos = currentIndex if 0 <= currentIndex < len(tasks) else 0
+				tasks.insert(insertPos, newTask)
 				sortTasksByPriority(tasks)
 
 				newIndex = next(i for i, t in enumerate(tasks) if t is newTask)
-				lb = self.listControls[curIdx]
 				lb.Set([formatTaskDisplay(t) for t in tasks])
 				self.setListSelection(curIdx, newIndex)
 
 				playAudioFeedback("move", self.settings.get("soundEnabled", True))
 				ui.message(f"Adicionada: {text}")
 		entryDlg.Destroy()
+		lb.SetFocus()
+		wx.CallAfter(lb.SetFocus)
 
 	def editTask(self, curIdx, index):
 		task = self.getCurrentTasks()[index]
+		lb = self.listControls[curIdx]
 		entryDlg = wx.TextEntryDialog(self, "Editar tarefa:", "Editar Tarefa", value=task["text"])
 		if entryDlg.ShowModal() == wx.ID_OK:
 			newText = entryDlg.GetValue().strip()
 			if newText and newText != task["text"]:
 				task["text"] = newText
-				lb = self.listControls[curIdx]
 				lb.SetString(index, formatTaskDisplay(task))
 				lb.SetSelection(index)
 				ui.message(f"Atualizada: {newText}")
 		entryDlg.Destroy()
+		lb.SetFocus()
+		wx.CallAfter(lb.SetFocus)
 
 	def editTaskNotes(self, curIdx, index):
 		task = self.getCurrentTasks()[index]
+		lb = self.listControls[curIdx]
 		dlg = TaskNotesDialog(self, task["text"], task.get("notes", ""))
 		if dlg.ShowModal() == wx.ID_OK:
 			task["notes"] = dlg.getNotes()
-			lb = self.listControls[curIdx]
 			lb.SetString(index, formatTaskDisplay(task))
 			lb.SetSelection(index)
 			ui.message("Notas atualizadas.")
 		dlg.Destroy()
+		lb.SetFocus()
+		wx.CallAfter(lb.SetFocus)
 
 	def cyclePriority(self, curIdx, index):
 		tasks = self.getCurrentTasks()
@@ -1119,7 +1131,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 
 			pList = data["lists"][pIdx]
-			pList["tasks"].append(makeTask(text))
+			pList["tasks"].insert(0, makeTask(text))
 			sortTasksByPriority(pList["tasks"])
 			if activeDialog is not None:
 				activeDialog.listControls[pIdx].Set([formatTaskDisplay(t) for t in pList["tasks"]])
