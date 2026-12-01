@@ -167,7 +167,7 @@ def saveData(data):
 # ============================================================
 
 
-def playAudioFeedback(action, enabled=True):
+def playAudioFeedback(action, enabled=True, priority=None):
 	if not enabled:
 		return
 	try:
@@ -186,7 +186,17 @@ def playAudioFeedback(action, enabled=True):
 		elif action == "move":
 			tones.beep(650, 35)
 		elif action == "priority":
-			tones.beep(880, 45)
+			if priority == 0:
+				tones.beep(440, 45)
+			elif priority == 1:
+				tones.beep(587, 45)
+			elif priority == 2:
+				tones.beep(784, 45)
+			elif priority == 3:
+				tones.beep(988, 35)
+				tones.beep(1175, 50)
+			else:
+				tones.beep(880, 45)
 	except Exception:
 		pass
 
@@ -298,6 +308,8 @@ class TaskListDialog(wx.Dialog):
 		self.undoStack = []
 		self.lastSearchTerm = ""
 		self._pendingPageChangeTask = None
+		self._saveTimer = None
+		self._savePending = False
 
 		# Garante que todas as listas iniciem ordenadas por prioridade
 		for item in self.data["lists"]:
@@ -340,14 +352,40 @@ class TaskListDialog(wx.Dialog):
 		closeBtn.Bind(wx.EVT_BUTTON, lambda evt: self.Close())
 
 		self.Bind(wx.EVT_CHAR_HOOK, self.onCharHook)
+		self.Bind(wx.EVT_CLOSE, self.onClose)
 		self.Bind(wx.EVT_ACTIVATE, self.onActivate)
 		self.notebook.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self.onPageChanged)
 
 		if self.listControls:
 			self.setListSelection(0, 0)
 
+	def scheduleSave(self, delayMs=500):
+		if self._saveTimer and self._saveTimer.IsRunning():
+			self._saveTimer.Stop()
+		self._savePending = True
+		self._saveTimer = wx.CallLater(delayMs, self._saveScheduled)
+
+	def _saveScheduled(self):
+		self._saveTimer = None
+		saveData(self.data)
+		self._savePending = False
+
+	def flushSave(self):
+		if self._saveTimer and self._saveTimer.IsRunning():
+			self._saveTimer.Stop()
+		self._saveTimer = None
+		if self._savePending:
+			saveData(self.data)
+			self._savePending = False
+
+	def onClose(self, event):
+		self.flushSave()
+		event.Skip()
+
 	def onActivate(self, event):
-		if event.GetActive():
+		if event.GetActive() and not any(
+			isinstance(window, wx.Dialog) and window.IsShown() for window in self.GetChildren()
+		):
 			lb = self.getCurrentListBox()
 			if lb:
 				wx.CallAfter(lb.SetFocus)
@@ -658,6 +696,7 @@ class TaskListDialog(wx.Dialog):
 
 				playAudioFeedback("move", self.settings.get("soundEnabled", True))
 				ui.message(f"Adicionada: {text}")
+				self.scheduleSave()
 		entryDlg.Destroy()
 		lb.SetFocus()
 		wx.CallAfter(lb.SetFocus)
@@ -673,6 +712,7 @@ class TaskListDialog(wx.Dialog):
 				lb.SetString(index, formatTaskDisplay(task))
 				lb.SetSelection(index)
 				ui.message(f"Atualizada: {newText}")
+				self.scheduleSave()
 		entryDlg.Destroy()
 		lb.SetFocus()
 		wx.CallAfter(lb.SetFocus)
@@ -686,6 +726,7 @@ class TaskListDialog(wx.Dialog):
 			lb.SetString(index, formatTaskDisplay(task))
 			lb.SetSelection(index)
 			ui.message("Notas atualizadas.")
+			self.scheduleSave()
 		dlg.Destroy()
 		lb.SetFocus()
 		wx.CallAfter(lb.SetFocus)
@@ -705,9 +746,10 @@ class TaskListDialog(wx.Dialog):
 		lb.Set([formatTaskDisplay(t) for t in tasks])
 		lb.SetSelection(newIndex)
 
-		playAudioFeedback("priority", self.settings.get("soundEnabled", True))
+		playAudioFeedback("priority", self.settings.get("soundEnabled", True), priority=nextP)
 		pNames = {0: "Normal", 1: "Baixa", 2: "Média", 3: "Alta"}
 		ui.message(f"Prioridade: {pNames[nextP]}, posição {newIndex + 1} de {len(tasks)}")
+		self.scheduleSave()
 
 	def toggleComplete(self, curIdx, index):
 		task = self.getCurrentTasks().pop(index)
@@ -745,6 +787,7 @@ class TaskListDialog(wx.Dialog):
 			ui.message(f"Reaberta para {self.data['lists'][targetIdx]['name']}: {task['text']}")
 
 		self.setListSelection(curIdx, index)
+		self.scheduleSave()
 
 	def deleteTask(self, curIdx, index):
 		listName = self.data["lists"][curIdx]["name"]
@@ -755,6 +798,7 @@ class TaskListDialog(wx.Dialog):
 
 		playAudioFeedback("delete", self.settings.get("soundEnabled", True))
 		ui.message("Excluída. Pressione Ctrl+Z para desfazer.")
+		self.scheduleSave()
 
 	def undoDelete(self):
 		if not self.undoStack:
@@ -785,6 +829,7 @@ class TaskListDialog(wx.Dialog):
 
 		playAudioFeedback("undo", self.settings.get("soundEnabled", True))
 		ui.message(f"Restaurada em {self.data['lists'][targetIdx]['name']}: {task['text']}")
+		self.scheduleSave()
 
 	def copyCurrentTask(self, curIdx, index):
 		task = self.getCurrentTasks()[index]
@@ -842,6 +887,7 @@ class TaskListDialog(wx.Dialog):
 
 		playAudioFeedback("move", self.settings.get("soundEnabled", True))
 		ui.message(f"Posição {newIndex + 1} de {len(tasks)}")
+		self.scheduleSave()
 
 	def moveTaskHorizontal(self, curIdx, index, direction):
 		targetIdx = curIdx + direction
@@ -863,6 +909,7 @@ class TaskListDialog(wx.Dialog):
 			targetListBox.SetFocus()
 			playAudioFeedback("move", self.settings.get("soundEnabled", True))
 			ui.message(f"Movida para {self.data['lists'][targetIdx]['name']}: {task['text']}")
+			self.scheduleSave()
 
 	# --------------------------------------------------------
 	# GERENCIAMENTO DE ABAS/LISTAS
@@ -879,6 +926,7 @@ class TaskListDialog(wx.Dialog):
 				self.rebuildAllPages(selectIndex=insertIdx)
 				self.listControls[insertIdx].SetFocus()
 				ui.message(f"Lista criada: {name}")
+				self.scheduleSave()
 		entryDlg.Destroy()
 
 	def renameCurrentList(self):
@@ -898,6 +946,7 @@ class TaskListDialog(wx.Dialog):
 				self.notebook.SetPageText(curIdx, newName)
 				self.listControls[curIdx].SetName(f"Lista de {newName}")
 				ui.message(f"Lista renomeada para: {newName}")
+				self.scheduleSave()
 		entryDlg.Destroy()
 
 	def moveTab(self, direction):
@@ -910,6 +959,7 @@ class TaskListDialog(wx.Dialog):
 			self.listControls[newIdx].SetFocus()
 			playAudioFeedback("move", self.settings.get("soundEnabled", True))
 			ui.message(f"Aba {listObj['name']} movida para posição {newIdx + 1}")
+			self.scheduleSave()
 
 	def deleteOrClearList(self):
 		curIdx = self.getCurrentListIndex()
@@ -928,6 +978,7 @@ class TaskListDialog(wx.Dialog):
 				self.listControls[curIdx].Clear()
 				playAudioFeedback("delete", self.settings.get("soundEnabled", True))
 				ui.message(f"Todas as tarefas de {listName} foram apagadas.")
+				self.scheduleSave()
 			return
 
 		confirm = wx.MessageBox(
@@ -944,6 +995,7 @@ class TaskListDialog(wx.Dialog):
 				self.listControls[newIndex].SetFocus()
 			playAudioFeedback("delete", self.settings.get("soundEnabled", True))
 			ui.message(f"Lista '{listName}' excluída.")
+			self.scheduleSave()
 
 	# --------------------------------------------------------
 	# IMPORTAÇÃO E EXPORTAÇÃO
@@ -999,7 +1051,10 @@ class TaskListDialog(wx.Dialog):
 	def pasteTasks(self):
 		parsed = parseMarkdown(api.getClipData())
 		curIdx = self.getCurrentListIndex()
-		addedTasks = self._addParsedTasks(parsed, curIdx)
+		try:
+			addedTasks = self._addParsedTasks(parsed, curIdx)
+		finally:
+			self.scheduleSave()
 		if not addedTasks:
 			ui.message("Nenhuma tarefa encontrada na área de transferência.")
 			return
@@ -1049,7 +1104,10 @@ class TaskListDialog(wx.Dialog):
 				with open(filePath, "r", encoding="utf-8") as f:
 					parsed = parseMarkdown(f.read())
 				curIdx = self.getCurrentListIndex()
-				addedTasks = self._addParsedTasks(parsed, curIdx)
+				try:
+					addedTasks = self._addParsedTasks(parsed, curIdx)
+				finally:
+					self.scheduleSave()
 				self.rebuildAllPages(selectIndex=curIdx)
 				ui.message(f"{len(addedTasks)} tarefas importadas.")
 			except Exception:
@@ -1144,7 +1202,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		wx.CallAfter(self._openQuickAddDialog, selectedText)
 
 	def _openQuickAddDialog(self, initialText=""):
-		parent = self.activeDialog if self.activeDialog is not None else gui.mainFrame
+		activeDialog = self.activeDialog
+		parent = activeDialog if activeDialog is not None else gui.mainFrame
 		dlg = wx.TextEntryDialog(
 			parent,
 			"Digite a tarefa para a lista Principal:",
@@ -1153,12 +1212,13 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		)
 		popupPrepared = False
 		try:
-			gui.mainFrame.prePopup()
-			popupPrepared = True
+			if activeDialog is None:
+				gui.mainFrame.prePopup()
+				popupPrepared = True
 			dlg.Raise()
 			dlg.RequestUserAttention()
 			wx.CallAfter(dlg.Raise)
-			wx.CallAfter(dlg.GetTextCtrl().SetFocus)
+			wx.CallAfter(dlg.SetFocus)
 
 			if dlg.ShowModal() != wx.ID_OK:
 				return
@@ -1167,7 +1227,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			if not text:
 				return
 
-			activeDialog = self.activeDialog
 			data = activeDialog.data if activeDialog is not None else loadData()
 			pIdx = next(
 				(i for i, taskList in enumerate(data["lists"]) if taskList["name"] == "Principal"),
@@ -1183,6 +1242,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			sortTasksByPriority(pList["tasks"])
 			if activeDialog is not None:
 				activeDialog.listControls[pIdx].Set([formatTaskDisplay(t) for t in pList["tasks"]])
+				activeDialog.setListSelection(pIdx, 0)
+				if activeDialog.getCurrentListIndex() == pIdx:
+					activeDialog.listControls[pIdx].SetFocus()
 			saveData(data)
 
 			soundEnabled = data.get("settings", {}).get("soundEnabled", True)
@@ -1230,19 +1292,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		finally:
 			try:
 				if dialog is not None:
-					saveData(dialog.data)
-					if self.activeDialog is dialog:
-						self.activeDialog = None
-					dialog.Destroy()
+					try:
+						dialog.flushSave()
+					finally:
+						if self.activeDialog is dialog:
+							self.activeDialog = None
+						dialog.Destroy()
 			finally:
 				if popupPrepared:
 					gui.mainFrame.postPopup()
 
 	def terminate(self):
-		if self.activeDialog is not None:
-			try:
-				saveData(self.activeDialog.data)
-				self.activeDialog.EndModal(wx.ID_CANCEL)
-			except Exception:
-				pass
-		super().terminate()
+		dialog = self.activeDialog
+		try:
+			if dialog is not None:
+				try:
+					dialog.EndModal(wx.ID_CANCEL)
+				except Exception:
+					logHandler.log.error("Erro ao fechar TaskListDialog durante encerramento", exc_info=True)
+				finally:
+					dialog.flushSave()
+		finally:
+			super().terminate()
