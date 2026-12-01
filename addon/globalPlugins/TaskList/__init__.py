@@ -297,6 +297,7 @@ class TaskListDialog(wx.Dialog):
 		self.settings = self.data.setdefault("settings", {"soundEnabled": True, "recentReadCount": 3})
 		self.undoStack = []
 		self.lastSearchTerm = ""
+		self._pendingPageChangeTask = None
 
 		# Garante que todas as listas iniciem ordenadas por prioridade
 		for item in self.data["lists"]:
@@ -339,11 +340,18 @@ class TaskListDialog(wx.Dialog):
 		closeBtn.Bind(wx.EVT_BUTTON, lambda evt: self.Close())
 
 		self.Bind(wx.EVT_CHAR_HOOK, self.onCharHook)
+		self.Bind(wx.EVT_ACTIVATE, self.onActivate)
 		self.notebook.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self.onPageChanged)
 
 		if self.listControls:
 			self.setListSelection(0, 0)
-			self.listControls[0].SetFocus()
+
+	def onActivate(self, event):
+		if event.GetActive():
+			lb = self.getCurrentListBox()
+			if lb:
+				wx.CallAfter(lb.SetFocus)
+		event.Skip()
 
 	# --------------------------------------------------------
 	# RENDERIZAÇÃO DAS ABAS E ITENS
@@ -411,13 +419,24 @@ class TaskListDialog(wx.Dialog):
 			if lb:
 				lb.Set([formatTaskDisplay(t) for t in tasks])
 
+			pendingTask = None
+			if self._pendingPageChangeTask is not None:
+				pendingIdx, pendingTask = self._pendingPageChangeTask
+				self._pendingPageChangeTask = None
+				if pendingIdx != idx:
+					pendingTask = None
+
 			name = listObj["name"]
 			total = len(tasks)
-			ui.message(f"{name}, {total} tarefas")
+			if pendingTask is None:
+				ui.message(f"{name}, {total} tarefas")
 
 			if lb:
 				lb.SetFocus()
-				if total > 0 and lb.GetSelection() == wx.NOT_FOUND:
+				if pendingTask is not None:
+					pendingIndex = next(i for i, task in enumerate(tasks) if task is pendingTask)
+					self.setListSelection(idx, pendingIndex)
+				elif total > 0 and lb.GetSelection() == wx.NOT_FOUND:
 					lb.SetSelection(0)
 		event.Skip()
 
@@ -516,6 +535,24 @@ class TaskListDialog(wx.Dialog):
 			curIdx = self.getCurrentListIndex()
 			sel = curLb.GetSelection()
 			tasks = self.getCurrentTasks()
+
+			if modifiers == 0 and keyCode in (wx.WXK_UP, wx.WXK_DOWN):
+				count = curLb.GetCount()
+				if count == 0:
+					event.StopPropagation()
+					ui.message("Sem nenhuma tarefa")
+					return
+				if (
+					count == 1
+					or (keyCode == wx.WXK_UP and sel == 0)
+					or (keyCode == wx.WXK_DOWN and sel == count - 1)
+				):
+					event.StopPropagation()
+					itemIndex = sel if 0 <= sel < count else 0
+					ui.message(curLb.GetString(itemIndex))
+					return
+				event.Skip()
+				return
 
 			# Shift + Enter: Editar Notas da Tarefa
 			if modifiers == wx.MOD_SHIFT and keyCode in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER):
@@ -815,10 +852,15 @@ class TaskListDialog(wx.Dialog):
 			targetTasks = self.data["lists"][targetIdx]["tasks"]
 			targetTasks.append(task)
 			sortTasksByPriority(targetTasks)
+			newIndex = next(i for i, t in enumerate(targetTasks) if t is task)
 
-			self.listControls[targetIdx].Set([formatTaskDisplay(t) for t in targetTasks])
+			targetListBox = self.listControls[targetIdx]
+			targetListBox.Set([formatTaskDisplay(t) for t in targetTasks])
 
-			self.setListSelection(curIdx, index)
+			self._pendingPageChangeTask = (targetIdx, task)
+			self.notebook.SetSelection(targetIdx)
+			self.setListSelection(targetIdx, newIndex)
+			targetListBox.SetFocus()
 			playAudioFeedback("move", self.settings.get("soundEnabled", True))
 			ui.message(f"Movida para {self.data['lists'][targetIdx]['name']}: {task['text']}")
 
@@ -1065,10 +1107,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		sortTasksByPriority(tasks)
 		count = data.get("settings", {}).get("recentReadCount", 3)
 		top = tasks[:count]
-		total = len(tasks)
-
 		parts = [f"{i}: {formatTaskDisplay(t)}" for i, t in enumerate(top, 1)]
-		ui.message(f"Principal ({total} tarefas): " + " | ".join(parts))
+		ui.message(" | ".join(parts))
 
 	@script(
 		description="Adiciona rapidamente uma nova tarefa à lista principal",
@@ -1111,7 +1151,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			"Tarefa Rápida",
 			value=initialText,
 		)
+		popupPrepared = False
 		try:
+			gui.mainFrame.prePopup()
+			popupPrepared = True
+			dlg.Raise()
+			dlg.RequestUserAttention()
+			wx.CallAfter(dlg.Raise)
+			wx.CallAfter(dlg.GetTextCtrl().SetFocus)
+
 			if dlg.ShowModal() != wx.ID_OK:
 				return
 
@@ -1141,7 +1189,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			playAudioFeedback("move", soundEnabled)
 			ui.message(f"Adicionada na Principal: {text}")
 		finally:
-			dlg.Destroy()
+			try:
+				dlg.Destroy()
+			finally:
+				if popupPrepared:
+					gui.mainFrame.postPopup()
 
 	# --------------------------------------------------------
 	# ABERTURA DA JANELA
@@ -1149,25 +1201,42 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def openDialog(self):
 		if self.activeDialog is not None:
+			self.activeDialog.Iconize(False)
 			self.activeDialog.Raise()
 			self.activeDialog.SetFocus()
+			lb = self.activeDialog.getCurrentListBox()
+			if lb:
+				lb.SetFocus()
 			return
 
 		data = loadData()
 		dialog = None
+		popupPrepared = False
 		try:
 			dialog = TaskListDialog(gui.mainFrame, data)
 			self.activeDialog = dialog
+			gui.mainFrame.prePopup()
+			popupPrepared = True
+			dialog.Raise()
+			dialog.RequestUserAttention()
+			wx.CallAfter(dialog.Raise)
+			lb = dialog.getCurrentListBox()
+			if lb:
+				wx.CallAfter(lb.SetFocus)
 			dialog.ShowModal()
 		except Exception:
 			logHandler.log.error("Erro no TaskListDialog", exc_info=True)
 			ui.message("Erro ao abrir lista de tarefas.")
 		finally:
-			if dialog is not None:
-				saveData(dialog.data)
-				if self.activeDialog is dialog:
-					self.activeDialog = None
-				dialog.Destroy()
+			try:
+				if dialog is not None:
+					saveData(dialog.data)
+					if self.activeDialog is dialog:
+						self.activeDialog = None
+					dialog.Destroy()
+			finally:
+				if popupPrepared:
+					gui.mainFrame.postPopup()
 
 	def terminate(self):
 		if self.activeDialog is not None:
