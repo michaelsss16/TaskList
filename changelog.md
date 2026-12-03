@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## v1.1.3 - 2026-12-03
+
+- Remove a dica automática de atalhos ao abrir a janela do TaskList.
+
 ## v1.1.2 - 2026-12-01
 
 - Adiciona salvamento automático com debounce para reduzir a perda de alterações recentes.

@@ -317,12 +317,6 @@ class TaskListDialog(wx.Dialog):
 
 		mainSizer = wx.BoxSizer(wx.VERTICAL)
 
-		helpText = wx.StaticText(
-			self,
-			label="Ctrl+1..9: Abas | Ctrl+N: Nova | Enter: Editar | Ctrl+P: Prioridade | Espaço: Concluir | F1: Ajuda",
-		)
-		mainSizer.Add(helpText, 0, wx.ALL, 8)
-
 		self.notebook = wx.Notebook(self)
 		self.listControls = []
 		mainSizer.Add(self.notebook, 1, wx.EXPAND | wx.ALL, 5)

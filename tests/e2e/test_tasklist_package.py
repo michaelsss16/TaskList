@@ -11,7 +11,7 @@ class TestTaskListPackage(unittest.TestCase):
 		self.assertIn("name = TaskList", manifest)
 		self.assertIn("summary =", manifest)
 		self.assertIn("description =", manifest)
-		self.assertIn("version = 1.1.2", manifest)
+		self.assertIn("version = 1.1.3", manifest)
 		self.assertIn("minimumNVDAVersion = 2026.3", manifest)
 		self.assertNotIn("ClipBoardEditor", manifest)
 
