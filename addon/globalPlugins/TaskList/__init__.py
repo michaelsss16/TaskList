@@ -1,6 +1,7 @@
 import os
 import shutil
 import json
+import threading
 import unicodedata
 from datetime import datetime
 import wx
@@ -22,6 +23,7 @@ from .markdownIO import (
 	makeTask,
 	parseMarkdown,
 )
+from .pageTitle import fetchPageTitle
 
 # ============================================================
 # CONSTANTES E CONFIGURAÇÕES
@@ -369,17 +371,24 @@ class QuickAddTaskDialog(wx.Dialog):
 		)
 		sizer = wx.BoxSizer(wx.VERTICAL)
 
-		sizer.Add(wx.StaticText(self, label="Tarefa:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+		self.pasteButton = wx.Button(self, label="&Colar da área de transferência")
+		self.pasteButton.SetName("Colar da área de transferência")
+		sizer.Add(self.pasteButton, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+
+		sizer.Add(wx.StaticText(self, label="Título da Tarefa:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
 		self.taskTextCtrl = wx.TextCtrl(self, value=initialText, style=wx.TE_PROCESS_ENTER)
-		self.taskTextCtrl.SetName("Tarefa")
+		self.taskTextCtrl.SetName("Título da Tarefa")
 		sizer.Add(self.taskTextCtrl, 0, wx.EXPAND | wx.ALL, 10)
 
-		sizer.Add(wx.StaticText(self, label="Notas / Contexto capturado:"), 0, wx.LEFT | wx.RIGHT, 10)
+		sizer.Add(wx.StaticText(self, label="Notas / Contexto:"), 0, wx.LEFT | wx.RIGHT, 10)
 		self.notesTextCtrl = wx.TextCtrl(self, value=initialNotes, style=wx.TE_MULTILINE)
-		self.notesTextCtrl.SetName("Notas / Contexto capturado")
+		self.notesTextCtrl.SetName("Notas / Contexto")
 		sizer.Add(self.notesTextCtrl, 1, wx.EXPAND | wx.ALL, 10)
 
 		buttonSizer = self.CreateButtonSizer(wx.OK | wx.CANCEL)
+		self.FindWindow(wx.ID_OK).SetLabel("Adicionar")
+		self.FindWindow(wx.ID_OK).SetDefault()
+		self.FindWindow(wx.ID_CANCEL).SetLabel("Cancelar")
 		sizer.Add(buttonSizer, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
 		self.SetSizer(sizer)
 		self.SetSize((500, 350))
@@ -387,7 +396,60 @@ class QuickAddTaskDialog(wx.Dialog):
 		self.taskTextCtrl.SetFocus()
 		if initialText:
 			self.taskTextCtrl.SetSelection(-1, -1)
+		self.pasteButton.Bind(wx.EVT_BUTTON, self.onPasteFromClipboard)
 		self.taskTextCtrl.Bind(wx.EVT_TEXT_ENTER, self.onTaskTextEnter)
+
+	def onPasteFromClipboard(self, event):
+		try:
+			clipText = api.getClipData()
+		except Exception:
+			clipText = ""
+
+		if not isinstance(clipText, str):
+			clipText = ""
+		clipText = clipText.strip()
+		if not clipText:
+			ui.message("Área de transferência vazia.")
+			self.taskTextCtrl.SetFocus()
+			return
+
+		isDirectUrl = clipText.casefold().startswith(("http://", "https://", "www.")) and not any(
+			character.isspace() for character in clipText
+		)
+		if not isDirectUrl:
+			self.taskTextCtrl.SetValue(clipText)
+			self.taskTextCtrl.SetFocus()
+			ui.message(f"Colado: {clipText}")
+			return
+
+		url = f"https://{clipText}" if clipText.casefold().startswith("www.") else clipText
+		self.taskTextCtrl.SetValue(url)
+		urlNote = f"URL: {url}"
+		notesText = self.notesTextCtrl.GetValue()
+		if urlNote not in {line.strip() for line in notesText.splitlines()}:
+			if notesText and not notesText.endswith(("\n", "\r")):
+				notesText += "\n"
+			self.notesTextCtrl.SetValue(f"{notesText}{urlNote}")
+
+		self.taskTextCtrl.SetFocus()
+		ui.message("Link colado. Buscando título da página...")
+		threading.Thread(target=self._fetchPageTitleAsync, args=(url,), daemon=True).start()
+
+	def _fetchPageTitleAsync(self, url):
+		pageTitle = fetchPageTitle(url)
+		wx.CallAfter(self._updateFetchedPageTitle, url, pageTitle)
+
+	def _updateFetchedPageTitle(self, url, pageTitle):
+		if not self or self.IsBeingDeleted():
+			return
+		if not pageTitle:
+			ui.message("Não foi possível obter o título da página; link mantido.")
+			return
+
+		if self.taskTextCtrl.GetValue() == url:
+			self.taskTextCtrl.SetValue(pageTitle)
+			self.taskTextCtrl.SetSelection(-1, -1)
+		ui.message(f"Título obtido: {pageTitle}")
 
 	def onTaskTextEnter(self, event):
 		self.EndModal(wx.ID_OK)
