@@ -13,9 +13,21 @@ class TestTaskListIdentity(unittest.TestCase):
 		self.assertIn('gesture="kb:NVDA+j"', source)
 		self.assertIn('gesture="kb:NVDA+shift+j"', source)
 		self.assertIn('gesture="kb:NVDA+alt+j"', source)
-		self.assertIn('gesture="kb:NVDA+alt+shift+j"', source)
-		self.assertIn("textInfos.POSITION_SELECTION", source)
-		self.assertIn("def _openQuickAddDialog(self, initialText=\"\"):", source)
+		self.assertNotIn('gesture="kb:NVDA+alt+shift+j"', source)
+		self.assertNotIn("def script_contextualAddTask", source)
+		self.assertIn("from .contextCapture import captureActiveContext", source)
+		self.assertNotIn("def _captureActiveContext(self):", source)
+		self.assertIn("class QuickAddTaskDialog(wx.Dialog):", source)
+		self.assertIn("def _openQuickAddDialog(self, context=None):", source)
+		self.assertIn(
+			"• NVDA + Alt + J: Criar nova tarefa na Principal (se houver texto selecionado, captura também o link e a janela ativa)",
+			source,
+		)
+		context_source = (ROOT / "addon" / "globalPlugins" / "TaskList" / "contextCapture.py").read_text(
+			encoding="utf-8"
+		)
+		self.assertIn("def captureActiveContext(taskListDialogClass):", context_source)
+		self.assertIn("textInfos.POSITION_SELECTION", context_source)
 
 	def test_window_does_not_display_automatic_shortcut_tip(self):
 		source = (ROOT / "addon" / "globalPlugins" / "TaskList" / "__init__.py").read_text(encoding="utf-8")
@@ -25,6 +37,6 @@ class TestTaskListIdentity(unittest.TestCase):
 	def test_build_metadata_matches_tasklist(self):
 		build_vars = (ROOT / "buildVars.py").read_text(encoding="utf-8")
 		self.assertIn('addon_name="TaskList"', build_vars)
-		self.assertIn('addon_version="1.1.3"', build_vars)
+		self.assertIn('addon_version="1.4.0"', build_vars)
 		self.assertIn("addon/globalPlugins/TaskList/*.py", build_vars)
 		self.assertNotIn("addon/globalPlugins/ClipBoardEditor", build_vars)

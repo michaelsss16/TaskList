@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v1.4.0 - 2026-12-08
+
+- Unifica a criação rápida e a captura contextual no atalho `NVDA+Alt+J`.
+- Usa o texto selecionado como título da tarefa e registra o link e o título da janela ativa nas notas.
+- Sem texto selecionado, abre o diálogo de criação com os campos de tarefa e notas vazios.
+- Permite revisar e editar as notas de contexto antes de salvar a tarefa.
+
 ## v1.1.3 - 2026-12-03
 
 - Remove a dica automática de atalhos ao abrir a janela do TaskList.

@@ -10,7 +10,7 @@ uv run scons
 ```
 
 Os metadados públicos são definidos em `buildVars.py`. O SCons gera `addon/manifest.ini`,
-o HTML da documentação e o arquivo `TaskList-1.1.3.nvda-addon`.
+o HTML da documentação e o arquivo `TaskList-1.4.0.nvda-addon`.
 
 ## Validação
 
@@ -25,6 +25,7 @@ uv run prek run --all-files
 ## Estrutura relevante
 
 - `addon/globalPlugins/TaskList/__init__.py`: implementação do plugin.
+- `addon/globalPlugins/TaskList/contextCapture.py`: captura auxiliar da seleção, do link e da janela ativa.
 - `addon/doc/pt_BR/readme.md`: documentação distribuída.
 - `buildVars.py`: metadados públicos e fontes Python.
 - `specs/001-tasklist-template-migration/quickstart.md`: roteiro de validação da migração.

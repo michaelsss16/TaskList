@@ -6,13 +6,13 @@ from datetime import datetime
 import wx
 import globalPluginHandler
 from scriptHandler import script
-import textInfos
 import globalVars
 import api
 import gui
 import ui
 import logHandler
 import tones
+from .contextCapture import captureActiveContext
 from .markdownIO import (
 	PRIORITY_SUFFIXES,
 	formatAllListsToMarkdown,
@@ -346,8 +346,7 @@ class HelpDialog(wx.Dialog):
 			"ATALHOS GLOBAIS (FORA DA JANELA):\n"
 			"• NVDA + J: Ouvir tarefas mais recentes da Principal\n"
 			"• NVDA + Shift + J: Abrir o TaskList\n"
-			"• NVDA + Alt + J: Adição rápida de tarefa na Principal\n"
-			"• NVDA + Alt + Shift + J: Criar tarefa a partir do texto selecionado"
+			"• NVDA + Alt + J: Criar nova tarefa na Principal (se houver texto selecionado, captura também o link e a janela ativa)"
 		)
 
 		textCtrl = wx.TextCtrl(self, value=helpInfo, style=wx.TE_MULTILINE | wx.TE_READONLY)
@@ -358,6 +357,40 @@ class HelpDialog(wx.Dialog):
 
 		self.SetSizer(sizer)
 		okBtn.SetFocus()
+
+
+class QuickAddTaskDialog(wx.Dialog):
+	def __init__(self, parent, initialText="", initialNotes=""):
+		super().__init__(
+			parent,
+			title="Tarefa Rápida",
+			size=(500, 350),
+			style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+		)
+		sizer = wx.BoxSizer(wx.VERTICAL)
+
+		sizer.Add(wx.StaticText(self, label="Tarefa:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+		self.taskTextCtrl = wx.TextCtrl(self, value=initialText, style=wx.TE_PROCESS_ENTER)
+		self.taskTextCtrl.SetName("Tarefa")
+		sizer.Add(self.taskTextCtrl, 0, wx.EXPAND | wx.ALL, 10)
+
+		sizer.Add(wx.StaticText(self, label="Notas / Contexto capturado:"), 0, wx.LEFT | wx.RIGHT, 10)
+		self.notesTextCtrl = wx.TextCtrl(self, value=initialNotes, style=wx.TE_MULTILINE)
+		self.notesTextCtrl.SetName("Notas / Contexto capturado")
+		sizer.Add(self.notesTextCtrl, 1, wx.EXPAND | wx.ALL, 10)
+
+		buttonSizer = self.CreateButtonSizer(wx.OK | wx.CANCEL)
+		sizer.Add(buttonSizer, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+		self.SetSizer(sizer)
+		self.SetSize((500, 350))
+
+		self.taskTextCtrl.SetFocus()
+		if initialText:
+			self.taskTextCtrl.SetSelection(-1, -1)
+		self.taskTextCtrl.Bind(wx.EVT_TEXT_ENTER, self.onTaskTextEnter)
+
+	def onTaskTextEnter(self, event):
+		self.EndModal(wx.ID_OK)
 
 
 # ============================================================
@@ -1269,47 +1302,31 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		ui.message(" | ".join(parts))
 
 	@script(
-		description="Adiciona rapidamente uma nova tarefa à lista principal",
+		description="Adiciona uma tarefa na lista Principal, capturando automaticamente o texto selecionado e o contexto da janela ou página ativa",
 		gesture="kb:NVDA+alt+j",
 	)
 	def script_quickAddTask(self, gesture):
-		wx.CallAfter(self._openQuickAddDialog)
+		context = captureActiveContext(TaskListDialog)
+		wx.CallAfter(self._openQuickAddDialog, context)
 
-	@script(
-		description="Cria uma tarefa a partir do texto selecionado na tela",
-		gesture="kb:NVDA+alt+shift+j",
-	)
-	def script_contextualAddTask(self, gesture):
-		focusObject = api.getFocusObject()
-		treeInterceptor = getattr(focusObject, "treeInterceptor", None)
-		selectedText = ""
-
-		for textInfoObject in (focusObject, treeInterceptor):
-			if textInfoObject is None:
-				continue
-			try:
-				textInfo = textInfoObject.makeTextInfo(textInfos.POSITION_SELECTION)
-				selectedText = " ".join(textInfo.text.split())
-			except (AttributeError, NotImplementedError, RuntimeError, ValueError):
-				continue
-			if selectedText:
-				break
-
-		if not selectedText:
-			ui.message("Nenhum texto selecionado.")
-			return
-
-		wx.CallAfter(self._openQuickAddDialog, selectedText)
-
-	def _openQuickAddDialog(self, initialText=""):
+	def _openQuickAddDialog(self, context=None):
+		context = context or {}
+		initialText = context.get("selectedText", "")
+		if not initialText.strip():
+			initialText = ""
+			initialNotes = ""
+		else:
+			initialNotes = "\n".join(
+				note
+				for note in (
+					f"URL: {context['activeUrl']}" if context.get("activeUrl") else "",
+					f"Janela: {context['windowTitle']}" if context.get("windowTitle") else "",
+				)
+				if note
+			)
 		activeDialog = self.activeDialog
 		parent = activeDialog if activeDialog is not None else gui.mainFrame
-		dlg = wx.TextEntryDialog(
-			parent,
-			"Digite a tarefa para a lista Principal:",
-			"Tarefa Rápida",
-			value=initialText,
-		)
+		dlg = QuickAddTaskDialog(parent, initialText=initialText, initialNotes=initialNotes)
 		popupPrepared = False
 		try:
 			if activeDialog is None:
@@ -1318,14 +1335,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			dlg.Raise()
 			dlg.RequestUserAttention()
 			wx.CallAfter(dlg.Raise)
-			wx.CallAfter(dlg.SetFocus)
+			wx.CallAfter(dlg.taskTextCtrl.SetFocus)
 
 			if dlg.ShowModal() != wx.ID_OK:
 				return
 
-			text = dlg.GetValue().strip()
+			text = dlg.taskTextCtrl.GetValue().strip()
 			if not text:
 				return
+			notesText = dlg.notesTextCtrl.GetValue().strip()
 
 			data = activeDialog.data if activeDialog is not None else loadData()
 			pIdx = next(
@@ -1338,7 +1356,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				return
 
 			pList = data["lists"][pIdx]
-			pList["tasks"].insert(0, makeTask(text))
+			newTask = makeTask(text)
+			newTask["notes"] = notesText
+			pList["tasks"].insert(0, newTask)
 			sortTasksByPriority(pList["tasks"])
 			if activeDialog is not None:
 				activeDialog.listControls[pIdx].Set([formatTaskDisplay(t) for t in pList["tasks"]])

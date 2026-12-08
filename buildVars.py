@@ -1,7 +1,12 @@
 # Build customizations
 # Change this file instead of sconstruct or manifest files, whenever possible.
 
-from site_scons.site_tools.NVDATool.typings import AddonInfo, BrailleTables, SymbolDictionaries, SpeechDictionaries
+from site_scons.site_tools.NVDATool.typings import (
+	AddonInfo,
+	BrailleTables,
+	SymbolDictionaries,
+	SpeechDictionaries,
+)
 
 # Since some strings in `addon_info` are translatable,
 # we need to include them in the .po files.
@@ -14,9 +19,11 @@ from site_scons.site_tools.NVDATool.utils import _
 addon_info = AddonInfo(
 	addon_name="TaskList",
 	addon_summary=_("Organize tarefas e listas no NVDA"),
-	addon_description=_("""Gerencie tarefas em listas, priorize atividades, registre notas e preserve o trabalho em um arquivo local."""),
-	addon_version="1.1.3",
-	addon_changelog=_("Remove a dica automática de atalhos ao abrir a janela do TaskList."),
+	addon_description=_(
+		"""Gerencie tarefas em listas, priorize atividades, registre notas e preserve o trabalho em um arquivo local."""
+	),
+	addon_version="1.4.0",
+	addon_changelog=_("Unifica NVDA+Alt+J e captura o link e a janela ativa quando há texto selecionado."),
 	addon_author="Michael Silva<michaelsss16@gmail.com>",
 	addon_url="https://github.com/michaelsss16/TaskList",
 	addon_sourceURL="https://github.com/michaelsss16/TaskList",
