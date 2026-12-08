@@ -11,6 +11,55 @@ SPEC.loader.exec_module(markdownIO)
 
 
 class TestTaskListMarkdownIO(unittest.TestCase):
+	def test_extracts_links_in_source_order_and_normalizes_www_urls(self):
+		task = {
+			"text": "Veja [documentação](https://example.com/docs) e https://example.com/other.",
+			"notes": "Referência: www.example.org/guide",
+		}
+
+		self.assertEqual(
+			markdownIO.extractTaskLinks(task),
+			[
+				{
+					"url": "https://example.com/docs",
+					"label": "documentação",
+					"source": "Título",
+				},
+				{
+					"url": "https://example.com/other",
+					"label": "",
+					"source": "Título",
+				},
+				{
+					"url": "https://www.example.org/guide",
+					"label": "",
+					"source": "Notas",
+				},
+			],
+		)
+
+	def test_deduplicates_normalized_urls_and_preserves_balanced_parentheses(self):
+		task = {
+			"text": "https://example.com/a_(b).",
+			"notes": "[mesmo link](https://example.com/a_(b)) https://example.com/a_(b))",
+		}
+
+		self.assertEqual(
+			markdownIO.extractTaskLinks(task),
+			[{"url": "https://example.com/a_(b)", "label": "", "source": "Título"}],
+		)
+
+	def test_extracts_markdown_and_direct_links_from_notes(self):
+		task = {"notes": "[Portal](http://example.com) e https://example.net."}
+
+		self.assertEqual(
+			markdownIO.extractTaskLinks(task),
+			[
+				{"url": "http://example.com", "label": "Portal", "source": "Notas"},
+				{"url": "https://example.net", "label": "", "source": "Notas"},
+			],
+		)
+
 	def test_formatting_uses_markdown_for_tasks_lists_and_all_lists(self):
 		pendingList = {
 			"name": "Principal",

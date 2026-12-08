@@ -18,6 +18,7 @@ from .markdownIO import (
 	formatAllListsToMarkdown,
 	formatListToMarkdown,
 	formatTaskToMarkdown,
+	extractTaskLinks,
 	makeTask,
 	parseMarkdown,
 )
@@ -58,9 +59,30 @@ def formatTaskDisplay(task):
 	text = task.get("text", "")
 	priorityTag = PRIORITY_SUFFIXES.get(task.get("priority", 0), "")
 	notesTag = " [com notas]" if task.get("notes", "").strip() else ""
+	links = extractTaskLinks(task)
+	linksTag = f" [{len(links)} links]" if len(links) > 1 else " [link]" if links else ""
 	completedAt = task.get("completed_at")
 	completedTag = f" (concluído em {completedAt})" if completedAt else ""
-	return f"{text}{priorityTag}{notesTag}{completedTag}"
+	return f"{text}{priorityTag}{notesTag}{linksTag}{completedTag}"
+
+
+def openUrlInBrowser(url, soundEnabled=True):
+	try:
+		opened = wx.LaunchDefaultBrowser(url)
+	except Exception:
+		opened = False
+
+	if not opened:
+		try:
+			os.startfile(url)
+		except Exception:
+			logHandler.log.error(f"Erro ao abrir link: {url}", exc_info=True)
+			ui.message(f"Não foi possível abrir o link: {url}")
+			return False
+
+	ui.message(f"Abrindo link: {url}")
+	playAudioFeedback("move", soundEnabled)
+	return True
 
 
 def sortTasksByPriority(tasks):
@@ -234,6 +256,56 @@ class TaskNotesDialog(wx.Dialog):
 		return self.textCtrl.GetValue().strip()
 
 
+class LinkSelectorDialog(wx.Dialog):
+	"""Permite escolher um link da tarefa usando teclado ou leitor de tela."""
+
+	def __init__(self, parent, links):
+		super().__init__(parent, title="Links da tarefa", style=wx.DEFAULT_DIALOG_STYLE)
+		sizer = wx.BoxSizer(wx.VERTICAL)
+
+		instruction = wx.StaticText(self, label="Escolha um link para abrir:")
+		sizer.Add(instruction, 0, wx.ALL, 8)
+
+		items = []
+		for item in links:
+			label = item["label"]
+			if label and label != item["url"]:
+				items.append(f"{label} ({item['source']}) — {item['url']}")
+			else:
+				items.append(f"[{item['source']}] {item['url']}")
+		self.linkList = wx.ListBox(self, choices=items, style=wx.LB_SINGLE)
+		self.linkList.SetName("Links da tarefa")
+		self.linkList.SetSelection(0)
+		sizer.Add(self.linkList, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+
+		buttonSizer = wx.BoxSizer(wx.HORIZONTAL)
+		openButton = wx.Button(self, wx.ID_OK, "Abrir (Enter)")
+		openButton.SetDefault()
+		cancelButton = wx.Button(self, wx.ID_CANCEL, "Cancelar (Esc)")
+		buttonSizer.Add(openButton, 0, wx.RIGHT, 5)
+		buttonSizer.Add(cancelButton, 0)
+		sizer.Add(buttonSizer, 0, wx.ALIGN_RIGHT | wx.ALL, 8)
+
+		self.SetSizerAndFit(sizer)
+		self.SetSize((700, 300))
+		self.linkList.Bind(wx.EVT_LISTBOX_DCLICK, self.onListDoubleClick)
+		self.Bind(wx.EVT_CHAR_HOOK, self.onCharHook)
+		self.linkList.SetFocus()
+		wx.CallAfter(self.linkList.SetFocus)
+
+	def onListDoubleClick(self, event):
+		self.EndModal(wx.ID_OK)
+
+	def onCharHook(self, event):
+		if wx.Window.FindFocus() == self.linkList and event.GetKeyCode() in (
+			wx.WXK_RETURN,
+			wx.WXK_NUMPAD_ENTER,
+		):
+			self.EndModal(wx.ID_OK)
+			return
+		event.Skip()
+
+
 class HelpDialog(wx.Dialog):
 	"""Exibição de todos os atalhos disponíveis."""
 
@@ -252,6 +324,7 @@ class HelpDialog(wx.Dialog):
 			"• Enter: Editar o texto da tarefa\n"
 			"• Shift + Enter: Editar notas/detalhes da tarefa\n"
 			"• Ctrl + P: Alternar prioridade (reordena automaticamente por urgência)\n"
+			"• Ctrl + K: Abrir link da tarefa (ou escolher em uma lista se houver vários)\n"
 			"• Espaço: Concluir (move para Concluídas) ou Reabrir\n"
 			"• Delete: Excluir tarefa\n"
 			"• Ctrl + Z: Desfazer última exclusão\n"
@@ -620,6 +693,13 @@ class TaskListDialog(wx.Dialog):
 					self.cyclePriority(curIdx, sel)
 				return
 
+			# Ctrl + K: Abrir link da tarefa
+			if modifiers == wx.MOD_CONTROL and keyCode in (ord("K"), ord("k")):
+				event.StopPropagation()
+				if sel != wx.NOT_FOUND and sel < len(tasks):
+					self.openTaskLink(curIdx, sel)
+				return
+
 			# Delete: Excluir Tarefa
 			if modifiers == 0 and keyCode == wx.WXK_DELETE:
 				event.StopPropagation()
@@ -671,6 +751,32 @@ class TaskListDialog(wx.Dialog):
 	# --------------------------------------------------------
 	# AÇÕES DE TAREFAS
 	# --------------------------------------------------------
+
+	def openTaskLink(self, curIdx, index):
+		listBox = self.listControls[curIdx]
+		try:
+			tasks = self.data["lists"][curIdx].get("tasks", [])
+			if not 0 <= index < len(tasks):
+				return
+			links = extractTaskLinks(tasks[index])
+			if not links:
+				ui.message("Nenhum link encontrado nesta tarefa.")
+				return
+			if len(links) == 1:
+				openUrlInBrowser(links[0]["url"], self.settings.get("soundEnabled", True))
+				return
+
+			dialog = LinkSelectorDialog(self, links)
+			try:
+				if dialog.ShowModal() == wx.ID_OK:
+					selectedIndex = dialog.linkList.GetSelection()
+					if 0 <= selectedIndex < len(links):
+						openUrlInBrowser(links[selectedIndex]["url"], self.settings.get("soundEnabled", True))
+			finally:
+				dialog.Destroy()
+		finally:
+			listBox.SetFocus()
+			wx.CallAfter(listBox.SetFocus)
 
 	def addTask(self, curIdx, currentIndex):
 		lb = self.listControls[curIdx]

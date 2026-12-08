@@ -1,6 +1,7 @@
 import re
 import unicodedata
 from datetime import datetime
+from urllib.parse import urlsplit
 
 
 PRIORITY_SUFFIXES = {
@@ -14,6 +15,10 @@ _TASK_PATTERN = re.compile(r"^\s*-\s+\[([ xX])\]\s*(.*?)\s*$")
 _HEADER_PATTERN = re.compile(r"^\s*#\s+(.+?)\s*$")
 _QUOTE_PATTERN = re.compile(r"^\s*>\s?(.*)$")
 _PRIORITY_PATTERN = re.compile(r"\s+\[(baixa|m[eé]dia|alta)\]\s*$", re.IGNORECASE)
+_MARKDOWN_LINK_START_PATTERN = re.compile(r"\[([^\]]*)\]\(")
+_DIRECT_URL_PATTERN = re.compile(r"(?<![\w])(?:https?://|www\.)[^\s<>]+", re.IGNORECASE)
+_URL_PREFIX_PATTERN = re.compile(r"^(?:https?://|www\.)", re.IGNORECASE)
+_TRAILING_URL_PUNCTUATION = ".,;:]\"'!?"
 
 
 def makeTask(
@@ -36,6 +41,87 @@ def makeTask(
 		"origin_list": origin_list,
 		"completed": completed,
 	}
+
+
+def _cleanTaskUrl(url):
+	url = url.strip()
+	while url and url[-1] in _TRAILING_URL_PUNCTUATION:
+		url = url[:-1]
+	while url.endswith(")") and url.count(")") > url.count("("):
+		url = url[:-1]
+	while url.endswith("]"):
+		url = url[:-1]
+
+	if not _URL_PREFIX_PATTERN.match(url):
+		return ""
+	if url.casefold().startswith("www."):
+		url = f"https://{url}"
+
+	try:
+		if not urlsplit(url).hostname:
+			return ""
+	except ValueError:
+		return ""
+	return url
+
+
+def _getMarkdownLinkEnd(text, urlStart):
+	parenthesisDepth = 0
+	for index in range(urlStart, len(text)):
+		char = text[index]
+		if char.isspace() or char in "<>":
+			return None
+		if char == "(":
+			parenthesisDepth += 1
+		elif char == ")":
+			if parenthesisDepth == 0:
+				return index
+			parenthesisDepth -= 1
+	return None
+
+
+def _normalizedTaskUrl(url):
+	parts = urlsplit(url)
+	return f"{parts.scheme.casefold()}://{parts.netloc.casefold()}{parts.path}{'?' + parts.query if parts.query else ''}{'#' + parts.fragment if parts.fragment else ''}"
+
+
+def extractTaskLinks(task):
+	"""Extrai links da tarefa, mantendo a ordem entre título e notas."""
+	links = []
+	seenUrls = set()
+
+	for source, value in (("Título", task.get("text", "")), ("Notas", task.get("notes", ""))):
+		text = str(value or "")
+		markdownLinks = []
+		markdownRanges = []
+
+		for match in _MARKDOWN_LINK_START_PATTERN.finditer(text):
+			urlStart = match.end()
+			urlEnd = _getMarkdownLinkEnd(text, urlStart)
+			if urlEnd is None:
+				continue
+			url = _cleanTaskUrl(text[urlStart:urlEnd])
+			if not url:
+				continue
+			markdownLinks.append((match.start(), urlEnd + 1, match.group(1).strip(), url))
+			markdownRanges.append((match.start(), urlEnd + 1))
+
+		matches = list(markdownLinks)
+		for match in _DIRECT_URL_PATTERN.finditer(text):
+			if any(start <= match.start() < end for start, end in markdownRanges):
+				continue
+			url = _cleanTaskUrl(match.group())
+			if url:
+				matches.append((match.start(), match.end(), "", url))
+
+		for _, _, label, url in sorted(matches, key=lambda item: item[0]):
+			normalizedUrl = _normalizedTaskUrl(url)
+			if normalizedUrl in seenUrls:
+				continue
+			seenUrls.add(normalizedUrl)
+			links.append({"url": url, "label": label, "source": source})
+
+	return links
 
 
 def _normalizedListName(name):
