@@ -24,7 +24,7 @@ class TestTaskListIdentity(unittest.TestCase):
 			source,
 		)
 		context_source = (ROOT / "addon" / "globalPlugins" / "TaskList" / "contextCapture.py").read_text(
-			encoding="utf-8"
+			encoding="utf-8",
 		)
 		self.assertIn("def captureActiveContext(taskListDialogClass):", context_source)
 		self.assertIn("textInfos.POSITION_SELECTION", context_source)

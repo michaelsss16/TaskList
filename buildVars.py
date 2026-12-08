@@ -20,7 +20,7 @@ addon_info = AddonInfo(
 	addon_name="TaskList",
 	addon_summary=_("Organize tarefas e listas no NVDA"),
 	addon_description=_(
-		"""Gerencie tarefas em listas, priorize atividades, registre notas e preserve o trabalho em um arquivo local."""
+		"""Gerencie tarefas em listas, priorize atividades, registre notas e preserve o trabalho em um arquivo local.""",
 	),
 	addon_version="1.4.0",
 	addon_changelog=_("Unifica NVDA+Alt+J e captura o link e a janela ativa quando há texto selecionado."),
