@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## Em desenvolvimento
+
+- Aprimora recorrências com opções diárias, semanais e mensais, controles contextuais e ordenação automática.
+
 ## v1.4.0 - 2026-12-08
 
 - Unifica a criação rápida e a captura contextual no atalho `NVDA+Alt+J`.

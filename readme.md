@@ -18,8 +18,12 @@ Os dados são preservados no perfil do NVDA e não são enviados pela internet.
 - Renomeie ou exclua listas personalizadas.
 - Pesquise texto e notas na lista atual.
 - Exporte tarefas em texto ou Markdown e importe linhas de arquivos `.txt`.
+- Configure recorrências diárias, em dias úteis, em dias da semana selecionados, semanais no mesmo dia ou mensais.
+- Pause ou reative uma recorrência com Espaço na lista Recorrentes; as ocorrências ativas permanecem na lista de destino.
 
-As listas Principal e Concluídas são protegidas contra renomeação e exclusão.
+As listas Principal, Concluídas e Recorrentes são protegidas contra renomeação e exclusão. Para criar
+uma recorrência, selecione uma tarefa ativa e pressione Ctrl+R; ela será movida para Recorrentes e
+poderá manter uma ocorrência ativa na lista de destino.
 
 ## Gestos globais
 
@@ -40,12 +44,13 @@ Os gestos podem ser reconfigurados em NVDA > Preferências > Definir comandos, n
 | Shift+Enter | Editar notas da tarefa selecionada |
 | Ctrl+P | Alternar prioridade |
 | Espaço | Concluir ou reabrir tarefa |
+| Ctrl+R | Criar ou editar recorrência da tarefa selecionada |
 | Delete | Excluir tarefa desta sessão |
 | Ctrl+Z | Desfazer a última exclusão da sessão |
 | Ctrl+C | Copiar tarefa, prioridade e notas |
 | Ctrl+Shift+C | Copiar a lista atual como Markdown |
-| Ctrl+Seta acima/abaixo | Mover tarefa na lista |
-| Ctrl+Seta esquerda/direita | Mover tarefa para a lista adjacente |
+| Ctrl+Seta acima/abaixo | Mover tarefa na lista; Recorrentes usa ordem automática |
+| Ctrl+Seta esquerda/direita | Mover tarefa para a lista adjacente; em Recorrentes use Ctrl+R para alterar o destino |
 | Ctrl+F | Buscar na lista atual |
 | Ctrl+1 a Ctrl+9 | Selecionar uma aba existente |
 | Ctrl+Tab / Ctrl+Shift+Tab | Navegar entre abas |
@@ -57,6 +62,9 @@ Os gestos podem ser reconfigurados em NVDA > Preferências > Definir comandos, n
 | Ctrl+I | Importar linhas de um arquivo `.txt` |
 | F1 | Exibir ajuda |
 | Esc | Fechar e salvar |
+
+Na lista Recorrentes, Espaço pausa ou ativa a regra. Não é possível criar ou colar tarefas diretamente
+nessa lista; crie a tarefa em outra lista e use Ctrl+R.
 
 ## Dados e recuperação
 

@@ -120,6 +120,12 @@ class TestTaskListMarkdownIO(unittest.TestCase):
 			"- [ ] Item\n> primeira\n> \n> terceira",
 		)
 
+	def test_make_task_includes_optional_recurrence_fields(self):
+		task = markdownIO.makeTask("Tarefa", recurrence_source_id=123)
+
+		self.assertIsNone(task["recurrence"])
+		self.assertEqual(task["recurrence_source_id"], "123")
+
 
 if __name__ == "__main__":
 	unittest.main()

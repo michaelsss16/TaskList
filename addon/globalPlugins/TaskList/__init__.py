@@ -3,6 +3,7 @@ import shutil
 import json
 import threading
 import unicodedata
+import uuid
 from datetime import datetime
 import wx
 import globalPluginHandler
@@ -24,6 +25,13 @@ from .markdownIO import (
 	parseMarkdown,
 )
 from .pageTitle import fetchPageTitle
+from .recurrence import (
+	calculateNextDue,
+	formatRecurrenceSummary,
+	normalizeRecurrence,
+	processRecurrences,
+	sortRecurringTasks,
+)
 
 # ============================================================
 # CONSTANTES E CONFIGURAÇÕES
@@ -45,6 +53,7 @@ def normalizeTask(item):
 	if isinstance(item, str):
 		return makeTask(item)
 	if isinstance(item, dict):
+		recurrenceSourceId = item.get("recurrence_source_id")
 		return {
 			"text": item.get("text", ""),
 			"priority": item.get("priority", 0),
@@ -53,6 +62,8 @@ def normalizeTask(item):
 			"completed_at": item.get("completed_at", None),
 			"origin_list": item.get("origin_list", None),
 			"completed": item.get("completed", False),
+			"recurrence": normalizeRecurrence(item.get("recurrence")),
+			"recurrence_source_id": (str(recurrenceSourceId) if recurrenceSourceId is not None else None),
 		}
 	return makeTask(str(item))
 
@@ -65,7 +76,24 @@ def formatTaskDisplay(task):
 	linksTag = f" [{len(links)} links]" if len(links) > 1 else " [link]" if links else ""
 	completedAt = task.get("completed_at")
 	completedTag = f" (concluído em {completedAt})" if completedAt else ""
-	return f"{text}{priorityTag}{notesTag}{linksTag}{completedTag}"
+	recurrence = task.get("recurrence")
+	if recurrence:
+		summary = formatRecurrenceSummary(recurrence)
+		if recurrence.get("paused"):
+			recurrenceTag = f" [pausada - {summary}]"
+		else:
+			try:
+				nextDue = datetime.fromisoformat(recurrence["next_due"]).strftime("%d/%m/%Y")
+			except (KeyError, TypeError, ValueError):
+				nextDue = recurrence.get("next_due") or "data não definida"
+			recurrenceTag = (
+				f" [{summary}, próx: {nextDue} - destino: {recurrence.get('target_list', 'Principal')}]"
+			)
+	elif task.get("recurrence_source_id"):
+		recurrenceTag = " [recorrente]"
+	else:
+		recurrenceTag = ""
+	return f"{text}{priorityTag}{notesTag}{linksTag}{recurrenceTag}{completedTag}"
 
 
 def openUrlInBrowser(url, soundEnabled=True):
@@ -92,6 +120,15 @@ def sortTasksByPriority(tasks):
 	tasks.sort(key=lambda t: t.get("priority", 0), reverse=True)
 
 
+def sortTasksForList(taskList):
+	tasks = taskList.get("tasks", [])
+	if taskList.get("name") == "Recorrentes":
+		return sortRecurringTasks(tasks)
+	originalOrder = tasks[:]
+	sortTasksByPriority(tasks)
+	return any(original is not sortedTask for original, sortedTask in zip(originalOrder, tasks))
+
+
 def getDefaultData():
 	return {
 		"settings": {
@@ -102,14 +139,34 @@ def getDefaultData():
 			{"name": "Principal", "tasks": []},
 			{"name": "Acompanhamento", "tasks": []},
 			{"name": "Concluídas", "tasks": []},
+			{"name": "Recorrentes", "tasks": []},
 		],
 	}
+
+
+def ensureProtectedLists(data):
+	names = {taskList.get("name") for taskList in data.get("lists", [])}
+	changed = False
+	if "Principal" not in names:
+		data["lists"].insert(0, {"name": "Principal", "tasks": []})
+		changed = True
+	if "Concluídas" not in names:
+		data["lists"].append({"name": "Concluídas", "tasks": []})
+		changed = True
+	if "Recorrentes" not in names:
+		data["lists"].append({"name": "Recorrentes", "tasks": []})
+		changed = True
+	return changed
 
 
 def loadData():
 	path = getDataFilePath()
 	if not os.path.exists(path):
-		return getDefaultData()
+		data = getDefaultData()
+		processRecurrences(data)
+		for taskList in data["lists"]:
+			sortTasksForList(taskList)
+		return data
 
 	try:
 		with open(path, "r", encoding="utf-8") as f:
@@ -127,9 +184,7 @@ def loadData():
 				},
 				{"name": "Concluídas", "tasks": [normalizeTask(t) for t in raw.get("completas", [])]},
 			]
-			return data
-
-		if isinstance(raw, list):
+		elif isinstance(raw, list):
 			data["lists"] = [
 				{
 					"name": item.get("name", "Lista"),
@@ -137,9 +192,7 @@ def loadData():
 				}
 				for item in raw
 			]
-			return data
-
-		if isinstance(raw, dict):
+		elif isinstance(raw, dict):
 			data["settings"].update(raw.get("settings", {}))
 			rawLists = raw.get("lists", [])
 			data["lists"] = [
@@ -150,16 +203,18 @@ def loadData():
 				for item in rawLists
 			]
 
-		names = [taskList["name"] for taskList in data["lists"]]
-		if "Principal" not in names:
-			data["lists"].insert(0, {"name": "Principal", "tasks": []})
-		if "Concluídas" not in names:
-			data["lists"].append({"name": "Concluídas", "tasks": []})
-
-		return data
+		dataChanged = ensureProtectedLists(data)
 	except Exception:
 		logHandler.log.error("Erro ao carregar dados do TaskList", exc_info=True)
 		return getDefaultData()
+
+	recurrenceChanges = processRecurrences(data)
+	dataChanged = dataChanged or bool(recurrenceChanges)
+	for taskList in data["lists"]:
+		dataChanged = sortTasksForList(taskList) or dataChanged
+	if dataChanged:
+		saveData(data)
+	return data
 
 
 def saveData(data):
@@ -209,6 +264,10 @@ def playAudioFeedback(action, enabled=True, priority=None):
 			tones.beep(600, 60)
 		elif action == "move":
 			tones.beep(650, 35)
+		elif action == "pause":
+			tones.beep(350, 60)
+		elif action == "resume":
+			tones.beep(784, 60)
 		elif action == "priority":
 			if priority == 0:
 				tones.beep(440, 45)
@@ -328,13 +387,18 @@ class HelpDialog(wx.Dialog):
 			"• Ctrl + P: Alternar prioridade (reordena automaticamente por urgência)\n"
 			"• Ctrl + K: Abrir link da tarefa (ou escolher em uma lista se houver vários)\n"
 			"• Espaço: Concluir (move para Concluídas) ou Reabrir\n"
+			"• Ctrl + R: Configurar ou editar a recorrência da tarefa\n"
+			"• Na lista Recorrentes, Espaço pausa/ativa a recorrência\n"
+			"• Na lista Recorrentes, Ctrl + N e Ctrl + V são bloqueados; crie em outra lista e use Ctrl + R\n"
 			"• Delete: Excluir tarefa\n"
 			"• Ctrl + Z: Desfazer última exclusão\n"
 			"• Ctrl + C: Copiar tarefa e notas para a área de transferência\n"
 			"• Ctrl + Shift + C: Copiar toda a lista atual formatada em Markdown\n"
 			"• Ctrl + V: Colar tarefa(s) da área de transferência na lista atual\n"
 			"• Ctrl + Setas Cima / Baixo: Reordenar tarefa verticalmente\n"
+			"• Na lista Recorrentes, a ordem é automática por status e próxima data\n"
 			"• Ctrl + Setas Esquerda / Direita: Mover tarefa entre as listas\n"
+			"• Na lista Recorrentes, use Ctrl + R para alterar a lista de destino\n"
 			"• Ctrl + F: Localizar tarefa na lista atual\n\n"
 			"ATALHOS DAS LISTAS/ABAS:\n"
 			"• Ctrl + 1 a 9: Ir diretamente para a lista correspondente\n"
@@ -359,6 +423,216 @@ class HelpDialog(wx.Dialog):
 
 		self.SetSizer(sizer)
 		okBtn.SetFocus()
+
+
+class RecurrenceDialog(wx.Dialog):
+	FREQUENCIES = ["daily", "weekdays", "weekly", "weekly_single", "monthly"]
+	FREQUENCY_NAMES = ["Diária", "Dias úteis", "Dias da semana", "Semanal", "Mensal"]
+	WEEKDAY_NAMES = [
+		"Segunda-feira",
+		"Terça-feira",
+		"Quarta-feira",
+		"Quinta-feira",
+		"Sexta-feira",
+		"Sábado",
+		"Domingo",
+	]
+
+	def __init__(self, parent, lists, task, sourceListName):
+		super().__init__(
+			parent,
+			title="Configurar recorrência",
+			style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+		)
+		self.task = task
+		self.existingRecurrence = task.get("recurrence")
+		self.removeRequested = False
+		rule = self.existingRecurrence or {}
+		today = datetime.now().date()
+		existingDays = rule.get("days_of_week") or []
+		self.referenceWeekday = (
+			existingDays[0] if self.existingRecurrence and existingDays else today.weekday()
+		)
+		sizer = wx.BoxSizer(wx.VERTICAL)
+
+		frequencySizer = wx.BoxSizer(wx.HORIZONTAL)
+		frequencySizer.Add(
+			wx.StaticText(self, label="Frequência:"),
+			0,
+			wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+			8,
+		)
+		self.frequencyChoice = wx.Choice(self, choices=self.FREQUENCY_NAMES)
+		self.frequencyChoice.SetName("Frequência da recorrência")
+		existingFrequency = rule.get("frequency", "daily")
+		if existingFrequency == "custom" or existingFrequency not in self.FREQUENCIES:
+			existingFrequency = "daily"
+		self.frequencyChoice.SetSelection(
+			self.FREQUENCIES.index(existingFrequency),
+		)
+		frequencySizer.Add(self.frequencyChoice, 1)
+		sizer.Add(frequencySizer, 0, wx.EXPAND | wx.ALL, 8)
+
+		self.intervalPanel = wx.Panel(self)
+		intervalSizer = wx.BoxSizer(wx.HORIZONTAL)
+		self.intervalLabel = wx.StaticText(self.intervalPanel, label="Repetir a cada (dias):")
+		self.intervalLabel.SetName("Unidade do intervalo da recorrência")
+		intervalSizer.Add(self.intervalLabel, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+		self.intervalSpin = wx.SpinCtrl(
+			self.intervalPanel,
+			min=1,
+			max=9999,
+			initial=max(1, int(rule.get("interval", 1))),
+		)
+		self.intervalSpin.SetName("Intervalo da recorrência")
+		intervalSizer.Add(self.intervalSpin, 0)
+		self.intervalPanel.SetSizer(intervalSizer)
+		sizer.Add(self.intervalPanel, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+
+		self.weekdayPanel = wx.Panel(self)
+		weekdaySizer = wx.BoxSizer(wx.VERTICAL)
+		weekdaySizer.Add(
+			wx.StaticText(self.weekdayPanel, label="Dias da semana:"),
+			0,
+			wx.LEFT | wx.RIGHT | wx.TOP,
+			8,
+		)
+		self.weekdayList = wx.CheckListBox(self.weekdayPanel, choices=self.WEEKDAY_NAMES)
+		self.weekdayList.SetName("Dias da semana da recorrência")
+		selectedDays = existingDays or [today.weekday()]
+		for index in selectedDays:
+			if 0 <= index < len(self.WEEKDAY_NAMES):
+				self.weekdayList.Check(index, True)
+		weekdaySizer.Add(self.weekdayList, 0, wx.EXPAND | wx.ALL, 8)
+		self.weekdayPanel.SetSizer(weekdaySizer)
+		sizer.Add(self.weekdayPanel, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+
+		self.monthPanel = wx.Panel(self)
+		monthSizer = wx.BoxSizer(wx.HORIZONTAL)
+		monthSizer.Add(
+			wx.StaticText(self.monthPanel, label="Dia do mês:"),
+			0,
+			wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+			8,
+		)
+		self.dayOfMonthSpin = wx.SpinCtrl(
+			self.monthPanel,
+			min=1,
+			max=31,
+			initial=max(1, min(31, int(rule.get("day_of_month", today.day)))),
+		)
+		self.dayOfMonthSpin.SetName("Dia do mês da recorrência")
+		monthSizer.Add(self.dayOfMonthSpin, 0)
+		self.monthPanel.SetSizer(monthSizer)
+		sizer.Add(self.monthPanel, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+
+		sizer.Add(wx.StaticText(self, label="Lista de destino:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 8)
+		destinations = [
+			item["name"] for item in lists if item.get("name") not in {"Concluídas", "Recorrentes"}
+		]
+		if not destinations:
+			destinations = ["Principal"]
+		self.destinationChoice = wx.Choice(self, choices=destinations)
+		self.destinationChoice.SetName("Lista de destino da recorrência")
+		preferredTarget = rule.get("target_list", sourceListName)
+		self.destinationChoice.SetSelection(
+			destinations.index(preferredTarget) if preferredTarget in destinations else 0,
+		)
+		sizer.Add(self.destinationChoice, 0, wx.EXPAND | wx.ALL, 8)
+
+		self.keepActiveCheck = wx.CheckBox(
+			self,
+			label="Manter também uma ocorrência ativa agora na lista de destino",
+		)
+		self.keepActiveCheck.SetName("Manter uma ocorrência ativa agora")
+		self.keepActiveCheck.SetValue(self.existingRecurrence is None)
+		self.keepActiveCheck.Enable(self.existingRecurrence is None)
+		sizer.Add(self.keepActiveCheck, 0, wx.EXPAND | wx.ALL, 8)
+
+		buttonSizer = wx.BoxSizer(wx.HORIZONTAL)
+		self.saveButton = wx.Button(self, wx.ID_OK, "Salvar")
+		self.saveButton.SetDefault()
+		buttonSizer.Add(self.saveButton, 0, wx.RIGHT, 6)
+		if self.existingRecurrence:
+			self.removeButton = wx.Button(self, wx.ID_ANY, "Remover recorrência")
+			buttonSizer.Add(self.removeButton, 0, wx.RIGHT, 6)
+		cancelButton = wx.Button(self, wx.ID_CANCEL, "Cancelar")
+		buttonSizer.Add(cancelButton, 0)
+		sizer.Add(buttonSizer, 0, wx.ALIGN_RIGHT | wx.ALL, 8)
+
+		self.SetSizerAndFit(sizer)
+		self.frequencyChoice.Bind(wx.EVT_CHOICE, self.onFrequencyChanged)
+		self.saveButton.Bind(wx.EVT_BUTTON, self.onSave)
+		if self.existingRecurrence:
+			self.removeButton.Bind(wx.EVT_BUTTON, self.onRemove)
+		self.updateVisibleFields()
+		self.frequencyChoice.SetFocus()
+
+	def onFrequencyChanged(self, event):
+		self.updateVisibleFields()
+		if event is not None:
+			event.Skip()
+
+	def updateVisibleFields(self):
+		frequency = self.FREQUENCIES[self.frequencyChoice.GetSelection()]
+		intervalSettings = {
+			"daily": (True, "Repetir a cada (dias):"),
+			"weekdays": (False, ""),
+			"weekly": (True, "Repetir a cada (semanas):"),
+			"weekly_single": (True, "Repetir a cada (semanas):"),
+			"monthly": (True, "Repetir a cada (meses):"),
+		}
+		showInterval, intervalLabel = intervalSettings[frequency]
+		self.intervalPanel.Show(showInterval)
+		self.intervalLabel.SetLabel(intervalLabel)
+		self.weekdayPanel.Show(frequency == "weekly")
+		self.monthPanel.Show(frequency == "monthly")
+		self.Layout()
+		self.Fit()
+		self.frequencyChoice.SetFocus()
+
+	def onSave(self, event):
+		if self.FREQUENCIES[self.frequencyChoice.GetSelection()] == "weekly" and not any(
+			self.weekdayList.IsChecked(index) for index in range(len(self.WEEKDAY_NAMES))
+		):
+			ui.message("Selecione ao menos um dia da semana.")
+			self.weekdayList.SetFocus()
+			return
+		self.EndModal(wx.ID_OK)
+
+	def onRemove(self, event):
+		self.removeRequested = True
+		self.EndModal(wx.ID_OK)
+
+	def getRecurrence(self):
+		frequency = self.FREQUENCIES[self.frequencyChoice.GetSelection()]
+		today = datetime.now().date()
+		if frequency == "weekdays":
+			interval = 1
+			daysOfWeek = []
+		elif frequency == "weekly":
+			interval = self.intervalSpin.GetValue()
+			daysOfWeek = [
+				index for index in range(len(self.WEEKDAY_NAMES)) if self.weekdayList.IsChecked(index)
+			]
+		elif frequency == "weekly_single":
+			interval = self.intervalSpin.GetValue()
+			daysOfWeek = [self.referenceWeekday]
+		else:
+			interval = self.intervalSpin.GetValue()
+			daysOfWeek = []
+		rule = {
+			"id": (self.existingRecurrence or {}).get("id") or str(uuid.uuid4()),
+			"frequency": frequency,
+			"interval": interval,
+			"days_of_week": daysOfWeek,
+			"day_of_month": self.dayOfMonthSpin.GetValue(),
+			"target_list": self.destinationChoice.GetStringSelection(),
+			"next_due": "",
+			"paused": (self.existingRecurrence or {}).get("paused", False),
+		}
+		rule["next_due"] = calculateNextDue(rule, today).isoformat()
+		return rule
 
 
 class QuickAddTaskDialog(wx.Dialog):
@@ -461,7 +735,7 @@ class QuickAddTaskDialog(wx.Dialog):
 
 
 class TaskListDialog(wx.Dialog):
-	PROTECTED_LISTS = ["Principal", "Concluídas"]
+	PROTECTED_LISTS = ["Principal", "Concluídas", "Recorrentes"]
 
 	def __init__(self, parent, data):
 		super().__init__(
@@ -478,10 +752,14 @@ class TaskListDialog(wx.Dialog):
 		self._pendingPageChangeTask = None
 		self._saveTimer = None
 		self._savePending = False
+		listsChanged = ensureProtectedLists(self.data)
+		recurrenceChanges = processRecurrences(self.data)
+		if listsChanged or recurrenceChanges:
+			saveData(self.data)
 
 		# Garante que todas as listas iniciem ordenadas por prioridade
 		for item in self.data["lists"]:
-			sortTasksByPriority(item.get("tasks", []))
+			sortTasksForList(item)
 
 		mainSizer = wx.BoxSizer(wx.VERTICAL)
 
@@ -517,6 +795,9 @@ class TaskListDialog(wx.Dialog):
 		self.Bind(wx.EVT_CLOSE, self.onClose)
 		self.Bind(wx.EVT_ACTIVATE, self.onActivate)
 		self.notebook.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self.onPageChanged)
+		self._recurrenceTimer = wx.Timer(self)
+		self.Bind(wx.EVT_TIMER, self.onRecurrenceTimer, self._recurrenceTimer)
+		self._recurrenceTimer.Start(60000)
 
 		if self.listControls:
 			self.setListSelection(0, 0)
@@ -541,8 +822,47 @@ class TaskListDialog(wx.Dialog):
 			self._savePending = False
 
 	def onClose(self, event):
+		if self._recurrenceTimer.IsRunning():
+			self._recurrenceTimer.Stop()
 		self.flushSave()
 		event.Skip()
+
+	def onRecurrenceTimer(self, event):
+		self.runRecurrenceProcessing()
+
+	def runRecurrenceProcessing(self):
+		currentIdx = self.getCurrentListIndex()
+		currentTasks = self.data["lists"][currentIdx].get("tasks", []) if currentIdx >= 0 else []
+		currentBox = self.getCurrentListBox()
+		selection = currentBox.GetSelection() if currentBox else wx.NOT_FOUND
+		selectedTask = currentTasks[selection] if 0 <= selection < len(currentTasks) else None
+		changedLists = processRecurrences(self.data)
+		if changedLists:
+			self.refreshLists(changedLists, selectedTask=selectedTask)
+			self.scheduleSave()
+		return changedLists
+
+	def refreshLists(self, listNames, selectedTask=None):
+		currentIdx = self.getCurrentListIndex()
+		if selectedTask is None and 0 <= currentIdx < len(self.data["lists"]):
+			currentTasks = self.data["lists"][currentIdx].get("tasks", [])
+			currentBox = self.getCurrentListBox()
+			if currentBox:
+				selection = currentBox.GetSelection()
+				if 0 <= selection < len(currentTasks):
+					selectedTask = currentTasks[selection]
+
+		for index, listObj in enumerate(self.data["lists"]):
+			if listObj.get("name") not in listNames:
+				continue
+			tasks = listObj.get("tasks", [])
+			sortTasksForList(listObj)
+			self.listControls[index].Set([formatTaskDisplay(task) for task in tasks])
+
+		if selectedTask is not None and 0 <= currentIdx < len(self.data["lists"]):
+			currentTasks = self.data["lists"][currentIdx].get("tasks", [])
+			if selectedTask in currentTasks:
+				self.setListSelection(currentIdx, currentTasks.index(selectedTask))
 
 	def onActivate(self, event):
 		if event.GetActive() and not any(
@@ -564,7 +884,7 @@ class TaskListDialog(wx.Dialog):
 		for item in self.data["lists"]:
 			name = item["name"]
 			tasks = item.get("tasks", [])
-			sortTasksByPriority(tasks)
+			sortTasksForList(item)
 
 			panel = wx.Panel(self.notebook)
 			panelSizer = wx.BoxSizer(wx.VERTICAL)
@@ -612,8 +932,7 @@ class TaskListDialog(wx.Dialog):
 			listObj = self.data["lists"][idx]
 			tasks = listObj.get("tasks", [])
 
-			# Garante ordenação por prioridade sempre ao mudar de lista
-			sortTasksByPriority(tasks)
+			sortTasksForList(listObj)
 
 			lb = self.getCurrentListBox()
 			if lb:
@@ -771,14 +1090,30 @@ class TaskListDialog(wx.Dialog):
 			# Ctrl + N: Nova Tarefa
 			if modifiers == wx.MOD_CONTROL and keyCode in (ord("N"), ord("n")):
 				event.StopPropagation()
+				if self.data["lists"][curIdx]["name"] == "Recorrentes":
+					ui.message(
+						"Não é possível criar ou colar tarefas diretamente na lista Recorrentes. "
+						"Crie em outra lista e pressione Ctrl+R.",
+					)
+					return
 				self.addTask(curIdx, sel)
+				return
+
+			# Ctrl + R: Configurar recorrência
+			if modifiers == wx.MOD_CONTROL and keyCode in (ord("R"), ord("r")):
+				event.StopPropagation()
+				if sel != wx.NOT_FOUND and sel < len(tasks):
+					self.configureRecurrence(curIdx, sel)
 				return
 
 			# Espaço: Concluir ou Reabrir
 			if modifiers == 0 and keyCode == wx.WXK_SPACE:
 				event.StopPropagation()
 				if sel != wx.NOT_FOUND and sel < len(tasks):
-					self.toggleComplete(curIdx, sel)
+					if self.data["lists"][curIdx]["name"] == "Recorrentes":
+						self.toggleRecurringPause(curIdx, sel)
+					else:
+						self.toggleComplete(curIdx, sel)
 				return
 
 			# Ctrl + P: Alternar Prioridade
@@ -830,6 +1165,9 @@ class TaskListDialog(wx.Dialog):
 			# Ctrl + Cima / Baixo: Mover manualmente na lista
 			if modifiers == wx.MOD_CONTROL and keyCode in (wx.WXK_UP, wx.WXK_DOWN):
 				event.StopPropagation()
+				if self.data["lists"][curIdx]["name"] == "Recorrentes":
+					ui.message("A lista Recorrentes é ordenada automaticamente por status e próxima data.")
+					return
 				if sel != wx.NOT_FOUND:
 					self.moveTaskVertical(curIdx, sel, -1 if keyCode == wx.WXK_UP else 1)
 				return
@@ -837,6 +1175,9 @@ class TaskListDialog(wx.Dialog):
 			# Ctrl + Esquerda / Direita: Mover entre listas
 			if modifiers == wx.MOD_CONTROL and keyCode in (wx.WXK_LEFT, wx.WXK_RIGHT):
 				event.StopPropagation()
+				if self.data["lists"][curIdx]["name"] == "Recorrentes":
+					ui.message("Use Ctrl+R para alterar a lista de destino da recorrência.")
+					return
 				if sel != wx.NOT_FOUND and sel < len(tasks):
 					self.moveTaskHorizontal(curIdx, sel, -1 if keyCode == wx.WXK_LEFT else 1)
 				return
@@ -846,6 +1187,115 @@ class TaskListDialog(wx.Dialog):
 	# --------------------------------------------------------
 	# AÇÕES DE TAREFAS
 	# --------------------------------------------------------
+
+	def configureRecurrence(self, curIdx, index):
+		sourceList = self.data["lists"][curIdx]
+		if sourceList["name"] == "Concluídas":
+			ui.message("Não é possível configurar recorrência em tarefas concluídas.")
+			return
+
+		task = sourceList["tasks"][index]
+		dialog = RecurrenceDialog(self, self.data["lists"], task, sourceList["name"])
+		try:
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+			if dialog.removeRequested:
+				self.removeRecurrence(curIdx, index, task)
+				return
+
+			rule = dialog.getRecurrence()
+			if sourceList["name"] == "Recorrentes":
+				task["recurrence"] = rule
+				self.refreshLists({"Recorrentes"})
+				ui.message(f"Recorrência atualizada: {task['text']}")
+			else:
+				sourceList["tasks"].pop(index)
+				task["recurrence"] = rule
+				task["recurrence_source_id"] = None
+				recurringIndex = next(
+					i for i, item in enumerate(self.data["lists"]) if item["name"] == "Recorrentes"
+				)
+				self.data["lists"][recurringIndex]["tasks"].append(task)
+				changedLists = {sourceList["name"], "Recorrentes"}
+				if dialog.keepActiveCheck.GetValue():
+					targetList = next(
+						item for item in self.data["lists"] if item["name"] == rule["target_list"]
+					)
+					activeTask = makeTask(
+						task["text"],
+						priority=task.get("priority", 0),
+						notes=task.get("notes", ""),
+						recurrence_source_id=rule["id"],
+					)
+					targetList["tasks"].append(activeTask)
+					sortTasksForList(targetList)
+					changedLists.add(targetList["name"])
+				self.refreshLists(changedLists)
+				ui.message(f"Recorrência criada: {task['text']}")
+			self.scheduleSave()
+		finally:
+			dialog.Destroy()
+			if curIdx < len(self.listControls):
+				self.listControls[curIdx].SetFocus()
+
+	def removeRecurrence(self, curIdx, index, task):
+		rule = task.get("recurrence") or {}
+		recurrenceId = rule.get("id")
+		destinationName = rule.get("target_list", "Principal")
+		destination = next(
+			(
+				item
+				for item in self.data["lists"]
+				if item["name"] == destinationName and item["name"] not in {"Concluídas", "Recorrentes"}
+			),
+			next((item for item in self.data["lists"] if item["name"] == "Principal"), None),
+		)
+		if destination is None:
+			logHandler.log.error("Lista Principal ausente ao remover uma recorrência.")
+			ui.message("Não foi possível remover a recorrência: lista Principal ausente.")
+			return
+
+		sourceList = self.data["lists"][curIdx]
+		sourceList["tasks"].pop(index)
+		task["recurrence"] = None
+		task["recurrence_source_id"] = None
+		task["completed_at"] = None
+		task["completed"] = False
+		destination["tasks"].append(task)
+		changedLists = {sourceList["name"], destination["name"]}
+
+		if recurrenceId:
+			for taskList in self.data["lists"]:
+				if taskList["name"] in {"Concluídas", "Recorrentes"}:
+					continue
+				for activeTask in taskList.get("tasks", []):
+					if activeTask.get("recurrence_source_id") == recurrenceId:
+						activeTask["recurrence_source_id"] = None
+						changedLists.add(taskList["name"])
+
+		sortTasksForList(destination)
+		self.refreshLists(changedLists)
+		ui.message(f"Recorrência removida. Tarefa movida para {destination['name']}: {task['text']}")
+		self.scheduleSave()
+
+	def toggleRecurringPause(self, curIdx, index):
+		task = self.data["lists"][curIdx]["tasks"][index]
+		rule = task.get("recurrence")
+		if not isinstance(rule, dict):
+			return
+		rule["paused"] = not rule.get("paused", False)
+		paused = rule["paused"]
+		listObj = self.data["lists"][curIdx]
+		sortTasksForList(listObj)
+		self.listControls[curIdx].Set([formatTaskDisplay(item) for item in listObj["tasks"]])
+		newIndex = next(i for i, item in enumerate(listObj["tasks"]) if item is task)
+		self.setListSelection(curIdx, newIndex)
+		playAudioFeedback(
+			"pause" if paused else "resume",
+			self.settings.get("soundEnabled", True),
+		)
+		ui.message("Recorrência pausada" if paused else "Recorrência ativada")
+		self.scheduleSave()
 
 	def openTaskLink(self, curIdx, index):
 		listBox = self.listControls[curIdx]
@@ -874,6 +1324,12 @@ class TaskListDialog(wx.Dialog):
 			wx.CallAfter(listBox.SetFocus)
 
 	def addTask(self, curIdx, currentIndex):
+		if self.data["lists"][curIdx]["name"] == "Recorrentes":
+			ui.message(
+				"Não é possível criar ou colar tarefas diretamente na lista Recorrentes. "
+				"Crie em outra lista e pressione Ctrl+R.",
+			)
+			return
 		lb = self.listControls[curIdx]
 		entryDlg = wx.TextEntryDialog(self, "Digite a nova tarefa:", "Nova Tarefa")
 		if entryDlg.ShowModal() == wx.ID_OK:
@@ -883,7 +1339,7 @@ class TaskListDialog(wx.Dialog):
 				newTask = makeTask(text)
 				insertPos = currentIndex if 0 <= currentIndex < len(tasks) else 0
 				tasks.insert(insertPos, newTask)
-				sortTasksByPriority(tasks)
+				sortTasksForList(self.data["lists"][curIdx])
 
 				newIndex = next(i for i, t in enumerate(tasks) if t is newTask)
 				lb.Set([formatTaskDisplay(t) for t in tasks])
@@ -934,7 +1390,7 @@ class TaskListDialog(wx.Dialog):
 		task["priority"] = nextP
 
 		# Reordena por prioridade mantendo estabilidade
-		sortTasksByPriority(tasks)
+		sortTasksForList(self.data["lists"][curIdx])
 		newIndex = next(i for i, t in enumerate(tasks) if t is task)
 
 		lb = self.listControls[curIdx]
@@ -971,7 +1427,7 @@ class TaskListDialog(wx.Dialog):
 
 		targetTasks = self.data["lists"][targetIdx]["tasks"]
 		targetTasks.append(task)
-		sortTasksByPriority(targetTasks)
+		sortTasksForList(self.data["lists"][targetIdx])
 
 		self.listControls[targetIdx].Set([formatTaskDisplay(t) for t in targetTasks])
 
@@ -1011,7 +1467,7 @@ class TaskListDialog(wx.Dialog):
 		tasks = self.data["lists"][targetIdx]["tasks"]
 		insertPos = min(targetIndex, len(tasks))
 		tasks.insert(insertPos, task)
-		sortTasksByPriority(tasks)
+		sortTasksForList(self.data["lists"][targetIdx])
 
 		newIndex = next(i for i, t in enumerate(tasks) if t is task)
 
@@ -1067,6 +1523,9 @@ class TaskListDialog(wx.Dialog):
 		entryDlg.Destroy()
 
 	def moveTaskVertical(self, curIdx, index, direction):
+		if self.data["lists"][curIdx]["name"] == "Recorrentes":
+			ui.message("A lista Recorrentes é ordenada automaticamente por status e próxima data.")
+			return
 		tasks = self.getCurrentTasks()
 		newIndex = index + direction
 		if newIndex < 0 or newIndex >= len(tasks):
@@ -1086,13 +1545,19 @@ class TaskListDialog(wx.Dialog):
 
 	def moveTaskHorizontal(self, curIdx, index, direction):
 		targetIdx = curIdx + direction
+		if self.data["lists"][curIdx]["name"] == "Recorrentes" or (
+			0 <= targetIdx < len(self.data["lists"])
+			and self.data["lists"][targetIdx]["name"] == "Recorrentes"
+		):
+			ui.message("Use Ctrl+R para alterar a lista de destino da recorrência.")
+			return
 		if 0 <= targetIdx < len(self.data["lists"]):
 			task = self.getCurrentTasks().pop(index)
 			self.listControls[curIdx].Delete(index)
 
 			targetTasks = self.data["lists"][targetIdx]["tasks"]
 			targetTasks.append(task)
-			sortTasksByPriority(targetTasks)
+			sortTasksForList(self.data["lists"][targetIdx])
 			newIndex = next(i for i, t in enumerate(targetTasks) if t is task)
 
 			targetListBox = self.listControls[targetIdx]
@@ -1116,12 +1581,15 @@ class TaskListDialog(wx.Dialog):
 		if entryDlg.ShowModal() == wx.ID_OK:
 			name = entryDlg.GetValue().strip()
 			if name:
-				insertIdx = curIdx + 1
-				self.data["lists"].insert(insertIdx, {"name": name, "tasks": []})
-				self.rebuildAllPages(selectIndex=insertIdx)
-				self.listControls[insertIdx].SetFocus()
-				ui.message(f"Lista criada: {name}")
-				self.scheduleSave()
+				if name == "Recorrentes":
+					ui.message("O nome 'Recorrentes' é reservado para uma lista protegida.")
+				else:
+					insertIdx = curIdx + 1
+					self.data["lists"].insert(insertIdx, {"name": name, "tasks": []})
+					self.rebuildAllPages(selectIndex=insertIdx)
+					self.listControls[insertIdx].SetFocus()
+					ui.message(f"Lista criada: {name}")
+					self.scheduleSave()
 		entryDlg.Destroy()
 
 	def renameCurrentList(self):
@@ -1137,11 +1605,14 @@ class TaskListDialog(wx.Dialog):
 		if entryDlg.ShowModal() == wx.ID_OK:
 			newName = entryDlg.GetValue().strip()
 			if newName and newName != oldName:
-				listObj["name"] = newName
-				self.notebook.SetPageText(curIdx, newName)
-				self.listControls[curIdx].SetName(f"Lista de {newName}")
-				ui.message(f"Lista renomeada para: {newName}")
-				self.scheduleSave()
+				if newName == "Recorrentes":
+					ui.message("O nome 'Recorrentes' é reservado para uma lista protegida.")
+				else:
+					listObj["name"] = newName
+					self.notebook.SetPageText(curIdx, newName)
+					self.listControls[curIdx].SetName(f"Lista de {newName}")
+					ui.message(f"Lista renomeada para: {newName}")
+					self.scheduleSave()
 		entryDlg.Destroy()
 
 	def moveTab(self, direction):
@@ -1240,10 +1711,16 @@ class TaskListDialog(wx.Dialog):
 				addedTasks.append((defaultListIndex, task))
 
 		for listIndex in changedLists:
-			sortTasksByPriority(self.data["lists"][listIndex]["tasks"])
+			sortTasksForList(self.data["lists"][listIndex])
 		return addedTasks
 
 	def pasteTasks(self):
+		if self.data["lists"][self.getCurrentListIndex()]["name"] == "Recorrentes":
+			ui.message(
+				"Não é possível criar ou colar tarefas diretamente na lista Recorrentes. "
+				"Crie em outra lista e pressione Ctrl+R.",
+			)
+			return
 		parsed = parseMarkdown(api.getClipData())
 		curIdx = self.getCurrentListIndex()
 		try:
@@ -1347,8 +1824,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		# Se a janela estiver aberta, usa os dados em memória; senão, carrega do disco
 		if self.activeDialog is not None:
 			data = self.activeDialog.data
+			self.activeDialog.runRecurrenceProcessing()
 		else:
 			data = loadData()
+			if processRecurrences(data):
+				saveData(data)
 
 		pList = next((taskList for taskList in data["lists"] if taskList["name"] == "Principal"), None)
 		tasks = pList["tasks"] if pList else []

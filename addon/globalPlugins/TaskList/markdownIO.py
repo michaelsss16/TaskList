@@ -29,6 +29,8 @@ def makeTask(
 	completed_at=None,
 	origin_list=None,
 	completed=False,
+	recurrence=None,
+	recurrence_source_id=None,
 ):
 	if created_at is None:
 		created_at = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -40,6 +42,8 @@ def makeTask(
 		"completed_at": completed_at,
 		"origin_list": origin_list,
 		"completed": completed,
+		"recurrence": recurrence,
+		"recurrence_source_id": (str(recurrence_source_id) if recurrence_source_id is not None else None),
 	}
 
 
