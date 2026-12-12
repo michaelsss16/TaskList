@@ -22,8 +22,8 @@ addon_info = AddonInfo(
 	addon_description=_(
 		"""Gerencie tarefas em listas, priorize atividades, registre notas e preserve o trabalho em um arquivo local.""",
 	),
-	addon_version="1.4.0",
-	addon_changelog=_("Unifica NVDA+Alt+J e captura o link e a janela ativa quando há texto selecionado."),
+	addon_version="1.5.0",
+	addon_changelog=_("Adiciona tarefas recorrentes diárias, semanais e mensais, com controles contextuais e ordenação automática."),
 	addon_author="Michael Silva<michaelsss16@gmail.com>",
 	addon_url="https://github.com/michaelsss16/TaskList",
 	addon_sourceURL="https://github.com/michaelsss16/TaskList",

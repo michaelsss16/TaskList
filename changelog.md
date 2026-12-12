@@ -1,6 +1,6 @@
 # Histórico de versões
 
-## Em desenvolvimento
+## v1.5.0 - 2026-12-12
 
 - Aprimora recorrências com opções diárias, semanais e mensais, controles contextuais e ordenação automática.
 

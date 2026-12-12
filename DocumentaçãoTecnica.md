@@ -10,7 +10,7 @@ uv run scons
 ```
 
 Os metadados públicos são definidos em `buildVars.py`. O SCons gera `addon/manifest.ini`,
-o HTML da documentação e o arquivo `TaskList-1.4.0.nvda-addon`.
+o HTML da documentação e o arquivo `TaskList-1.5.0.nvda-addon`.
 
 ## Validação
 
