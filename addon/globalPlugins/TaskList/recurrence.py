@@ -39,7 +39,7 @@ def normalizeRecurrence(value):
 	if not isinstance(days, list):
 		days = []
 	daysOfWeek = sorted(
-		{day for day in days if isinstance(day, int) and not isinstance(day, bool) and 0 <= day <= 6}
+		{day for day in days if isinstance(day, int) and not isinstance(day, bool) and 0 <= day <= 6},
 	)
 	if frequency in {"weekly", "weekly_single"} and not daysOfWeek:
 		daysOfWeek = [date.today().weekday()]

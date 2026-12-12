@@ -52,7 +52,7 @@ class TestTaskListRecurrences(unittest.TestCase):
 	def test_recurring_sort_uses_pause_due_date_then_priority(self):
 		tasks = [
 			make_task(
-				"Pausada alta", priority=3, recurrence=make_recurrence(paused=True, next_due="2026-12-01")
+				"Pausada alta", priority=3, recurrence=make_recurrence(paused=True, next_due="2026-12-01"),
 			),
 			make_task("Data ausente", priority=3, recurrence=make_recurrence(next_due=None)),
 			make_task("Data posterior", priority=3, recurrence=make_recurrence(next_due="2026-12-14")),
@@ -300,7 +300,7 @@ class TestTaskListRecurrences(unittest.TestCase):
 		self.assertEqual(len(data["lists"][0]["tasks"]), 2)
 		self.assertEqual(completed["priority"], 3)
 		self.assertTrue(
-			any(task.get("recurrence_source_id") == "recurrence-1" for task in data["lists"][0]["tasks"])
+			any(task.get("recurrence_source_id") == "recurrence-1" for task in data["lists"][0]["tasks"]),
 		)
 
 	def test_repeated_due_cycle_caps_existing_task_priority(self):
