@@ -5,7 +5,7 @@ Os dados são preservados no perfil do NVDA e não são enviados pela internet.
 
 ## Instalação
 
-1. Baixe o arquivo `TaskList-1.5.0.nvda-addon` da seção Releases ou gere o pacote com `uv run scons`.
+1. Baixe o arquivo `TaskList-1.5.1.nvda-addon` da seção Releases ou gere o pacote com `uv run scons`.
 2. Abra o arquivo no NVDA e confirme a instalação no Gestor de Complementos.
 3. Reinicie o NVDA, se solicitado.
 
@@ -25,12 +25,16 @@ As listas Principal, Concluídas e Recorrentes são protegidas contra renomeaç�
 uma recorrência, selecione uma tarefa ativa e pressione Ctrl+R; ela será movida para Recorrentes e
 poderá manter uma ocorrência ativa na lista de destino.
 
+Ao criar uma tarefa pela janela ou pelo atalho rápido, pressione Tab com o foco no título para ir ao
+campo de descrição. No diálogo rápido, use Ctrl+V no título para colar texto. Se o conteúdo for um link,
+a URL será organizada nas notas e o título da página será usado como título quando puder ser obtido.
+
 ## Gestos globais
 
 | Gesto | Ação |
 |---|---|
-| NVDA+J | Anuncia até três tarefas recentes da lista Principal |
-| NVDA+Shift+J | Abre ou eleva a janela do TaskList |
+| NVDA+J | Abre ou eleva a janela do TaskList |
+| NVDA+Shift+J | Anuncia até três tarefas recentes da lista Principal |
 | NVDA+Alt+J | Cria uma tarefa na lista Principal. Com texto selecionado, usa-o como título e captura o link e o título da janela ativa nas notas; sem seleção, abre o diálogo com os campos vazios |
 
 Os gestos podem ser reconfigurados em NVDA > Preferências > Definir comandos, na categoria TaskList.
@@ -87,7 +91,7 @@ uv run prek run --all-files
 
 ## Compatibilidade
 
-- Versão: 1.5.0
+- Versão: 1.5.1
 - NVDA mínimo: 2026.3
 - NVDA testado: 2026.3
 - Plataforma: Windows

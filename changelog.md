@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## v1.5.1 - 2026-12-27
+
+- Preserva o título original ao colar um link quando não é possível obter o título da página.
+- Inverte os atalhos globais: `NVDA+J` abre a janela do TaskList e `NVDA+Shift+J` anuncia as tarefas recentes.
+
 ## v1.5.0 - 2026-12-12
 
 - Aprimora recorrências com opções diárias, semanais e mensais, controles contextuais e ordenação automática.

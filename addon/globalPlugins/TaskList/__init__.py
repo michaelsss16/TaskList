@@ -410,8 +410,8 @@ class HelpDialog(wx.Dialog):
 			"• Ctrl + E: Exportar tarefas para arquivo Markdown (.md) ou texto (.txt)\n"
 			"• Ctrl + I: Importar tarefas de arquivo Markdown (.md) ou texto (.txt)\n\n"
 			"ATALHOS GLOBAIS (FORA DA JANELA):\n"
-			"• NVDA + J: Ouvir tarefas mais recentes da Principal\n"
-			"• NVDA + Shift + J: Abrir o TaskList\n"
+			"• NVDA + J: Abrir o TaskList\n"
+			"• NVDA + Shift + J: Ouvir tarefas mais recentes da Principal\n"
 			"• NVDA + Alt + J: Criar nova tarefa na Principal (se houver texto selecionado, captura também o link e a janela ativa)"
 		)
 
@@ -636,18 +636,21 @@ class RecurrenceDialog(wx.Dialog):
 
 
 class QuickAddTaskDialog(wx.Dialog):
-	def __init__(self, parent, initialText="", initialNotes=""):
+	def __init__(
+		self,
+		parent,
+		initialText="",
+		initialNotes="",
+		dialogTitle="Tarefa Rápida",
+		okLabel="Adicionar",
+	):
 		super().__init__(
 			parent,
-			title="Tarefa Rápida",
+			title=dialogTitle,
 			size=(500, 350),
 			style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
 		)
 		sizer = wx.BoxSizer(wx.VERTICAL)
-
-		self.pasteButton = wx.Button(self, label="&Colar da área de transferência")
-		self.pasteButton.SetName("Colar da área de transferência")
-		sizer.Add(self.pasteButton, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
 
 		sizer.Add(wx.StaticText(self, label="Título da Tarefa:"), 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
 		self.taskTextCtrl = wx.TextCtrl(self, value=initialText, style=wx.TE_PROCESS_ENTER)
@@ -660,7 +663,7 @@ class QuickAddTaskDialog(wx.Dialog):
 		sizer.Add(self.notesTextCtrl, 1, wx.EXPAND | wx.ALL, 10)
 
 		buttonSizer = self.CreateButtonSizer(wx.OK | wx.CANCEL)
-		self.FindWindow(wx.ID_OK).SetLabel("Adicionar")
+		self.FindWindow(wx.ID_OK).SetLabel(okLabel)
 		self.FindWindow(wx.ID_OK).SetDefault()
 		self.FindWindow(wx.ID_CANCEL).SetLabel("Cancelar")
 		sizer.Add(buttonSizer, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
@@ -670,8 +673,21 @@ class QuickAddTaskDialog(wx.Dialog):
 		self.taskTextCtrl.SetFocus()
 		if initialText:
 			self.taskTextCtrl.SetSelection(-1, -1)
-		self.pasteButton.Bind(wx.EVT_BUTTON, self.onPasteFromClipboard)
+		self.taskTextCtrl.Bind(wx.EVT_KEY_DOWN, self.onTaskTextKeyDown)
 		self.taskTextCtrl.Bind(wx.EVT_TEXT_ENTER, self.onTaskTextEnter)
+
+	def onTaskTextKeyDown(self, event):
+		keyCode = event.GetKeyCode()
+		modifiers = event.GetModifiers()
+		if keyCode == wx.WXK_TAB and modifiers == wx.MOD_NONE:
+			self.notesTextCtrl.SetFocus()
+			event.Skip(False)
+			return
+		if keyCode == ord("V") and modifiers == wx.MOD_CONTROL:
+			self.onPasteFromClipboard(event)
+			event.Skip(False)
+			return
+		event.Skip()
 
 	def onPasteFromClipboard(self, event):
 		try:
@@ -697,6 +713,7 @@ class QuickAddTaskDialog(wx.Dialog):
 			return
 
 		url = f"https://{clipText}" if clipText.casefold().startswith("www.") else clipText
+		originalTitle = self.taskTextCtrl.GetValue()
 		self.taskTextCtrl.SetValue(url)
 		urlNote = f"URL: {url}"
 		notesText = self.notesTextCtrl.GetValue()
@@ -707,17 +724,19 @@ class QuickAddTaskDialog(wx.Dialog):
 
 		self.taskTextCtrl.SetFocus()
 		ui.message("Link colado. Buscando título da página...")
-		threading.Thread(target=self._fetchPageTitleAsync, args=(url,), daemon=True).start()
+		threading.Thread(target=self._fetchPageTitleAsync, args=(url, originalTitle), daemon=True).start()
 
-	def _fetchPageTitleAsync(self, url):
+	def _fetchPageTitleAsync(self, url, originalTitle):
 		pageTitle = fetchPageTitle(url)
-		wx.CallAfter(self._updateFetchedPageTitle, url, pageTitle)
+		wx.CallAfter(self._updateFetchedPageTitle, url, pageTitle, originalTitle)
 
-	def _updateFetchedPageTitle(self, url, pageTitle):
+	def _updateFetchedPageTitle(self, url, pageTitle, originalTitle):
 		if not self or self.IsBeingDeleted():
 			return
 		if not pageTitle:
-			ui.message("Não foi possível obter o título da página; link mantido.")
+			if self.taskTextCtrl.GetValue() == url:
+				self.taskTextCtrl.SetValue(originalTitle)
+			ui.message("Não foi possível obter o título da página; título original mantido.")
 			return
 
 		if self.taskTextCtrl.GetValue() == url:
@@ -1331,12 +1350,17 @@ class TaskListDialog(wx.Dialog):
 			)
 			return
 		lb = self.listControls[curIdx]
-		entryDlg = wx.TextEntryDialog(self, "Digite a nova tarefa:", "Nova Tarefa")
-		if entryDlg.ShowModal() == wx.ID_OK:
-			text = entryDlg.GetValue().strip()
+		dlg = QuickAddTaskDialog(self, dialogTitle="Nova Tarefa", okLabel="OK")
+		try:
+			if dlg.ShowModal() != wx.ID_OK:
+				return
+
+			text = dlg.taskTextCtrl.GetValue().strip()
+			notesText = dlg.notesTextCtrl.GetValue().strip()
 			if text:
 				tasks = self.getCurrentTasks()
 				newTask = makeTask(text)
+				newTask["notes"] = notesText
 				insertPos = currentIndex if 0 <= currentIndex < len(tasks) else 0
 				tasks.insert(insertPos, newTask)
 				sortTasksForList(self.data["lists"][curIdx])
@@ -1348,9 +1372,10 @@ class TaskListDialog(wx.Dialog):
 				playAudioFeedback("move", self.settings.get("soundEnabled", True))
 				ui.message(f"Adicionada: {text}")
 				self.scheduleSave()
-		entryDlg.Destroy()
-		lb.SetFocus()
-		wx.CallAfter(lb.SetFocus)
+		finally:
+			dlg.Destroy()
+			lb.SetFocus()
+			wx.CallAfter(lb.SetFocus)
 
 	def editTask(self, curIdx, index):
 		task = self.getCurrentTasks()[index]
@@ -1811,14 +1836,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	@script(
 		description="Abre a janela principal do gerenciador de tarefas",
-		gesture="kb:NVDA+shift+j",
+		gesture="kb:NVDA+j",
 	)
 	def script_openTaskList(self, gesture):
 		wx.CallAfter(self.openDialog)
 
 	@script(
 		description="Lê em voz alta as tarefas mais recentes da lista principal",
-		gesture="kb:NVDA+j",
+		gesture="kb:NVDA+shift+j",
 	)
 	def script_readRecentTasks(self, gesture):
 		# Se a janela estiver aberta, usa os dados em memória; senão, carrega do disco
